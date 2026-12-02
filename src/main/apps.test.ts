@@ -75,8 +75,8 @@ test('macOS and Windows hand the file to the OS launcher, Linux stays on .deskto
 
 test('windowsFileManagerCommand quotes the app and the folder placeholder', () => {
   assert.equal(
-    windowsFileManagerCommand('C:\\Program Files\\Max File Manager.exe', 'C:\\app', true),
-    '"C:\\Program Files\\Max File Manager.exe" "%1"'
+    windowsFileManagerCommand('C:\\Program Files\\Max. File Manager.exe', 'C:\\app', true),
+    '"C:\\Program Files\\Max. File Manager.exe" "%1"'
   )
   // a checkout runs through electron.exe with the app directory as the first argument
   assert.equal(

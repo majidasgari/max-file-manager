@@ -648,6 +648,10 @@ export type Api = {
   isDefaultFileManager(): Promise<boolean>
   /** Windows only: open the Control Panel in its own window (a shell namespace, not a folder) */
   openControlPanel(): Promise<{ ok: true } | { error: string }>
+  /** KDE/macOS: the desktop's own settings app, for the header link */
+  openSystemSettings(): Promise<{ ok: true } | { error: string }>
+  /** whether this desktop actually has a settings app we can start */
+  hasSystemSettings(): Promise<boolean>
   setDefaultFileManager(): Promise<{ ok: boolean; error?: string }>
   /** Windows only: give the folder classes their old default verb back */
   clearDefaultFileManager(): Promise<{ ok: boolean }>
@@ -944,6 +948,8 @@ export type Api = {
     onOpenPath(cb: (p: string) => void): () => void
     /** the path the process was launched with (null when started normally) */
     launchPath(): Promise<string | null>
+    /** the app's own version, for the About sheet */
+    version(): Promise<string>
     /** open the image viewer, text editor, music player or video window */
     openViewer(
       kind: 'gallery' | 'editor' | 'music' | 'video',

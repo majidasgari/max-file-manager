@@ -53,7 +53,7 @@ cat > "$DESKTOP" <<EOF
 [Desktop Entry]
 Type=Application
 Version=1.0
-Name=Max File Manager
+Name=Max. File Manager
 Name[fa]=مدیر فایل مکس
 Comment=Dual-pane file manager with sync, rsync, age encryption and restic versions
 Comment[fa]=مدیر فایل دوپنجره با همگام‌سازی، rsync، رمز age و نسخه‌های restic
@@ -71,7 +71,7 @@ chmod 644 "$DESKTOP"
 command -v update-desktop-database >/dev/null && update-desktop-database "$HOME/.local/share/applications" || true
 command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" >/dev/null 2>&1 || true
 
-echo "installed Max File Manager $VERSION"
+echo "installed Max. File Manager $VERSION"
 echo "  app     : $DEST"
 echo "  command : $HOME/.local/bin/max-file-manager"
 echo "  drawer  : $DESKTOP"

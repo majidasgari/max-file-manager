@@ -260,7 +260,7 @@ docs/FEATURES.md       ماتریس امکانات Directory Opus و فازبن�
 - **مسیر لانچ در boot اعمال می‌شود، نه با event بعد از restore**: `app:launchPath` در همان Promise بوت خوانده و تب اولیهٔ پنل فعال را جایگزین می‌کند؛ `app:open-path` فقط برای نسخهٔ دوم (second-instance) استفاده می‌شود و در `openTarget` صف می‌شود.
 - **اندازه/جای پنجره در `window.json` است، نه `state.json`**: رندرر کل state را می‌نویسد و اگر bounds همان‌جا بود با هر ذخیرهٔ نشست پاک می‌شد. تصمیم «این مستطیل هنوز روی کدام نمایشگر است» در `window-bounds.ts` خالص و تست‌شده است؛ نمایشگرِ جدا‌شده ⇒ وسط نمایشگر اصلی. `hasShadow: false` و قاب فقط یک `border` ساده است.
 - **جابجایی و مرتب‌سازی نشان‌ها با کشیدن‌ورهاکردن**: نشان‌ها (Bookmarks) با درگ ماوس مستقیماً در پنل سایدبار جابجا می‌شوند؛ نوع دادهٔ درگ `application/x-mfm-bookmark` است تا کانتینر سایدبار نشانه‌گر نشان‌کردن پوشه را فعال نکند، شاخص‌های گرافیکی `.drop-before` و `.drop-after` خط درج لهجه را بالا و پایین هدف رسم می‌کنند و منطق جابجایی در `reorderItem` (`format.ts`) تست واحد دارد.
-- **تایتل پنجره چندزبانه و هماهنگ با پوشهٔ فعال**: عنوان پنجره در انگلیسی «Max File Manager» و در فارسی «مدیر فایل مکس» است؛ با باز شدن پوشه عنوان به صورت `<Folder> — <AppName>` تغییر می‌کند و در زمان سوییچ زبان با `setLang` و Effect پنجره به‌روزرسانی می‌شود.
+- **تایتل پنجره چندزبانه و هماهنگ با پوشهٔ فعال**: عنوان پنجره در انگلیسی «Max. File Manager» و در فارسی «مدیر فایل مکس» است؛ با باز شدن پوشه عنوان به صورت `<Folder> — <AppName>` تغییر می‌کند و در زمان سوییچ زبان با `setLang` و Effect پنجره به‌روزرسانی می‌شود.
 - **دستورهای سفارشی فایل و پوشه در پس‌زمینه با `%f`**: برای هر پسوند فایل (مانند `pdf` یا `py, js`) و برای پوشه‌ها (`folder`/`dir`/`پوشه`) دستورهای سفارشی در `prefs.customCommands` ذخیره می‌شوند؛ دستور با جایگزینی مسیر پوشه یا فایل به جای `%f` (یا `{path}`) با نقل‌قول شل در پس‌زمینه به صورت مستقل (`spawn` با `detached: true` و `stdio: 'ignore'`) بدون قفل کردن پنجره یا IPC اجرا می‌شود. این دستورها در زیرمنوی «باز کردن با…» و در دیالوگ `OpenWithDialog` نمایش داده می‌شوند و ابزار MCP متناظر `run_custom_command` را نیز دارند.
 
 - **نام تب با مسیر و قفل تب با شناسهٔ یکتای تب کلید می‌خورد**: `tabNames` با مسیر و `tabLocks` با `tabId` در `PaneState` نگه‌داری می‌شوند؛ `go`/`jump` اگر تب فعال قفل باشد مقصد را در **تب نو** باز می‌کنند و تب قفل‌شده دکمهٔ بستن X ندارد و با میان‌برها بسته نمی‌شود؛ `closeTabs` هم تب‌های قفل را نگه می‌دارد.
@@ -417,7 +417,7 @@ Re-check the supply chain and the packaged bundle:
 ```bash
 npm audit --omit=dev
 python3 -c "import json,collections,urllib.parse;d=json.load(open('package-lock.json'));c=collections.Counter(urllib.parse.urlparse(v['resolved']).netloc for v in d['packages'].values() if v.get('resolved'));print(c)"
-npx asar list "release/mac-arm64/Max File Manager.app/Contents/Resources/app.asar" \
+npx asar list "release/mac-arm64/Max. File Manager.app/Contents/Resources/app.asar" \
   | grep -vE '\.(js|css|woff2?|ttf|png|svg|html|json|mjs|map)$'   # must print only /out dirs
 ```
 
@@ -449,12 +449,12 @@ macOS:
 
 ```bash
 npm run dist:mac
-osascript -e 'quit app "Max File Manager"' 2>/dev/null
-rm -rf "/Applications/Max File Manager.app"
-ditto "release/mac-arm64/Max File Manager.app" "/Applications/Max File Manager.app"
-codesign --verify --deep --strict "/Applications/Max File Manager.app"
+osascript -e 'quit app "Max. File Manager"' 2>/dev/null
+rm -rf "/Applications/Max. File Manager.app"
+ditto "release/mac-arm64/Max. File Manager.app" "/Applications/Max. File Manager.app"
+codesign --verify --deep --strict "/Applications/Max. File Manager.app"
 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/Support/lsregister \
-  -f "/Applications/Max File Manager.app"
+  -f "/Applications/Max. File Manager.app"
 ```
 
 The build is ad-hoc signed and not notarized (`identity: '-'` in `electron-builder.yml`), which is fine locally and will not pass Gatekeeper on another machine.
@@ -493,7 +493,7 @@ State the commits pulled, the audit outcome for every blocker above, the test re
 - **منوی مک دستی ساخته می‌شود و منوی Edit ندارد**: منوی پیش‌فرض Electron یک Edit menu با acceleratorهای `⌘C/⌘X/⌘V/⌘A/⌘Z` نصب می‌کند که **قبل از رندرر** تطبیق داده می‌شود؛ نتیجه اینکه این کلیدها در فهرست فایل هیچ کاری نمی‌کردند و فرمان‌های خود برنامه هم به آن‌ها نمی‌رسید. `installMacMenu()` فقط `appMenu` (Quit/Hide) و `windowMenu` (Minimize/Zoom) را می‌گذارد؛ ویرایش متن در inputها با binding داخلی خود کرومیوم کار می‌کند و در `App.onKey` با `typing` (شامل `isContentEditable`) رد می‌شود.
 - **تمام‌صفحه روی پنجرهٔ شفاف فقط با `setSimpleFullScreen`**: مک برای پنجرهٔ `transparent` حالت full screen بومی را رد می‌کند و `setFullScreen(true)` بی‌صدا هیچ کاری نمی‌کند (آیتم پیش‌فرض «Toggle Full Screen» منو برای همین مرده بود). `applyFullscreen()` روی مک `setSimpleFullScreen` می‌زند و حالتش را با رویداد `window:fullscreen-state` به رندرر می‌گوید تا `Gallery` هم‌گام بماند؛ آیتم منو با `Control+Command+F` به همین تابع وصل است.
 - **درگ از پنجرهٔ غیرفعال روی مک**: `acceptFirstMouse: true` روی پنجرهٔ اصلی لازم است، وگرنه اولین کلیک فقط پنجره را فعال می‌کند و به رندرر نمی‌رسد؛ نتیجه‌اش «درگ شروع نمی‌شود، باید اول یک‌بار کلیک کنم» است. با این پرچم، یک حرکت هم انتخاب/درگ می‌کند و هم (طبق رفتار drag-through مک) پنجره تا رها کردن بالا نمی‌آید. **بالا آمدن پنجره در لحظهٔ mousedown رفتار خود macOS است** (فعال‌سازی پنجرهٔ غیرفعال پیش از دیدن رویداد در برنامه) و از داخل برنامه لغو نمی‌شود؛ پس «چرا مقصد پشت مکس رفت» را با تغییر کد رندرر دنبال نکن.
-- **`public.folder` cannot be reassigned.** Finder is protected by LaunchServices; `LSHandlers` in `com.apple.launchservices.secure.plist` and `LSHandlerRank: Owner` were both tried and both leave Finder as the handler. Do not retry it. The app is still registered as a folder handler, so right-click → Open With → Max File Manager works.
+- **`public.folder` cannot be reassigned.** Finder is protected by LaunchServices; `LSHandlers` in `com.apple.launchservices.secure.plist` and `LSHandlerRank: Owner` were both tried and both leave Finder as the handler. Do not retry it. The app is still registered as a folder handler, so right-click → Open With → Max. File Manager works.
 - **Folder opens arrive as Apple events, not argv.** `src/main/index.ts` handles `app.on('open-file')` and queues the path until the window exists; `mac.extendInfo` in `electron-builder.yml` declares `public.folder`.
 - **Option+E is a local Carbon helper, not a Services workflow.** Services + `pbs.plist` (`NSServicesStatus` → `~e`) was tried first: it binds once and then stops applying after a `pbs` restart (`NSKeyEquivalent` comes back empty), and this macOS no longer honors it. The working setup is `~/Library/Application Support/MaxFileManagerHotkey/MaxFileManagerHotkey.app` (source `mfm-hotkey.swift` beside it), an **accessory (`LSUIElement`) app bundle** compiled with `swiftc -O` from Apple's `RegisterEventHotKey` and run by `~/Library/LaunchAgents/local.maxfilemanager.hotkey.plist`. It must stay a bundle with an `NSApplication` run loop: a bare CLI binary gets `register=0` and then never receives a single key, because it has no app context on the WindowServer. Logs to `~/Library/Logs/mfm-hotkey.log` (`opened` on each press); `lsappinfo info -app local.maxfilemanager.hotkey` must report `type="UIElement"`. Rebuild with `swiftc -O -o MaxFileManagerHotkey.app/Contents/MacOS/MaxFileManagerHotkey mfm-hotkey.swift`, then `codesign -s -` and `launchctl bootout`/`bootstrap gui/$(id -u)`.
 - **Type-ahead owns bare characters and the name filter.** In `src/renderer/src/App.tsx` a plain printable key (no modifiers, not Space) fills `typedBuf` for 800 ms, writes it into `pane.filter` so the listing narrows like a Linux quick filter, and selects the first entry whose name *starts* with it (the filter itself matches anywhere, as `Ctrl+F` always has). Backspace edits the buffer only once it has text, so it still means "up" otherwise. Escape clears both; `go`/`jump` clear them because a filter belongs to the folder it was typed in. Keep it ahead of the `COMMANDS` loop and after the modal/`typing` guards, or it will steal shortcuts and text fields.

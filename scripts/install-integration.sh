@@ -62,7 +62,7 @@ cat > "$DESKTOP_FILE" <<EOF
 Type=Application
 Version=1.0
 Name=مدیر فایل مکس
-Name[en]=Max File Manager
+Name[en]=Max. File Manager
 Comment=File manager (dual pane, tabs, sync)
 Comment[en]=Dual-pane file manager
 Exec=$EXEC

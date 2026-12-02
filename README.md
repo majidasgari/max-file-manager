@@ -1,4 +1,4 @@
-# Max File Manager
+# Max. File Manager
 
 A two-pane desktop file manager for Linux (KDE first) and Windows: real tabs, a transfer queue, cloud folders, remote servers, an indexed search, previews and players that do not need another app, and a loopback agent API over the same operations the UI uses. Built with Electron, TypeScript and React. **English by default**, Persian (RTL) one click away, and every path and file name keeps its own direction. The complete **Pure** icon set (3,000+ SVGs) ships inside the app, so files look the same on every machine.
 

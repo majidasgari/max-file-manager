@@ -14,6 +14,8 @@ export const DEFAULT_TOOLBAR = [
   'rename',
   'trash',
   'size',
+  'zoomOut',
+  'zoomIn',
   'look',
   'previewPane',
   'undo',
@@ -123,6 +125,8 @@ export type Prefs = {
   shortcuts: Record<string, string>
   /** command ids shown as buttons in the toolbar, in order */
   toolbar: string[]
+  /** the header's link to the desktop's own settings app (Control Panel / System Settings) */
+  headerSystemSettings: boolean
   /** toolbar button look: icon only, icon with its label, or the label alone */
   toolbarMode: 'icon' | 'icon-text' | 'text'
   /** `office` is the grouped ribbon; `compact` is the single measured row */
@@ -321,7 +325,7 @@ export const cleanFontFamily = (raw: unknown): string => {
 }
 
 export const DEFAULTS: Prefs = {
-  prefsVersion: 2,
+  prefsVersion: 3,
   lang: 'en',
   theme: 'dark',
   colorTheme: DEFAULT_COLOR_THEME,
@@ -362,6 +366,7 @@ export const DEFAULTS: Prefs = {
   sidebarTreeOpen: [],
   shortcuts: DEFAULT_SHORTCUTS,
   toolbar: DEFAULT_TOOLBAR,
+  headerSystemSettings: true,
   toolbarMode: 'icon-text',
   toolbarStyle: 'compact',
   toolbarVisible: true,
@@ -499,6 +504,25 @@ function normalFileTypes(raw: unknown): Record<string, string> {
   return out
 }
 
+/** the toolbar the app shipped before the zoom pair; recognised so that default upgrades as one */
+const PRE_ZOOM_DEFAULT_TOOLBAR = [
+  'newItem',
+  'copy',
+  'move',
+  'sync',
+  'edit',
+  'rename',
+  'trash',
+  'size',
+  'look',
+  'previewPane',
+  'undo',
+  'newTab',
+  'flat',
+  'dupes',
+  'terminal'
+]
+
 const LEGACY_DEFAULT_TOOLBAR = [
   'newItem',
   'copy',
@@ -529,12 +553,8 @@ function normalToolbar(raw: unknown): string[] {
   if (!ids.includes('newItem')) {
     ids = ['newItem', ...ids]
   }
-  if (
-    ids.length === LEGACY_DEFAULT_TOOLBAR.length &&
-    ids.every((id, i) => id === LEGACY_DEFAULT_TOOLBAR[i])
-  ) {
-    return DEFAULT_TOOLBAR
-  }
+  const isDefault = (known: string[]) => ids.length === known.length && ids.every((id, i) => id === known[i])
+  if (isDefault(LEGACY_DEFAULT_TOOLBAR) || isDefault(PRE_ZOOM_DEFAULT_TOOLBAR)) return DEFAULT_TOOLBAR
   return ids
 }
 
@@ -629,8 +649,17 @@ export function mergePrefs(
   const shortcuts = normalShortcuts(p.shortcuts)
   // v2 moved global search from Ctrl+Shift+K to Ctrl+K; only an unmodified old default is touched
   if (version < 2 && shortcuts.searchIndex === 'Ctrl+Shift+K') shortcuts.searchIndex = 'Ctrl+K'
+  const toolbar = normalToolbar(p.toolbar)
+  // v3 added the zoom pair; put it at the head of the view group so it stays reachable in the ribbon
+  if (version < 3) {
+    const add = ['zoomOut', 'zoomIn'].filter((id) => !toolbar.includes(id))
+    if (add.length) {
+      const at = toolbar.findIndex((id) => COMMAND_BY_ID[id]?.group === 'view')
+      toolbar.splice(at < 0 ? toolbar.length : at, 0, ...add)
+    }
+  }
   return {
-    prefsVersion: Math.max(2, version),
+    prefsVersion: Math.max(3, version),
     lang: p.lang === 'fa' ? 'fa' : 'en',
     theme: p.theme === 'light' || p.theme === 'system' ? p.theme : 'dark',
     colorTheme: isColorTheme(p.colorTheme) ? p.colorTheme : DEFAULT_COLOR_THEME,
@@ -703,7 +732,8 @@ export function mergePrefs(
     sidebarDrives: p.sidebarDrives !== false,
     sidebarTreeOpen: cleanTreeOpen(p.sidebarTreeOpen),
     shortcuts,
-    toolbar: normalToolbar(p.toolbar),
+    toolbar,
+    headerSystemSettings: p.headerSystemSettings !== false,
     toolbarMode:
       p.toolbarMode === 'icon' || p.toolbarMode === 'text' ? p.toolbarMode : 'icon-text',
     toolbarStyle: p.toolbarStyle === 'office' ? 'office' : 'compact',

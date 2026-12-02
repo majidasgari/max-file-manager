@@ -48,6 +48,8 @@ export const CMD_COLOR: Record<CommandId, string> = {
   nextTab: 'var(--tb-grey)',
   addressBar: 'var(--tb-blue)',
   toggleView: 'var(--tb-purple)',
+  zoomIn: 'var(--tb-blue)',
+  zoomOut: 'var(--tb-blue)',
   toggleLayout: 'var(--tb-blue)',
   flat: 'var(--tb-blue)',
   saveFormat: 'var(--tb-blue)',

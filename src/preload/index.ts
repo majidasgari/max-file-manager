@@ -85,6 +85,9 @@ contextBridge.exposeInMainWorld('api', {
   isDefaultFileManager: () => ipcRenderer.invoke('desktop:isDefaultFileManager'),
   /** Windows: the header's Control Panel link, opened by Explorer (a shell namespace has no path) */
   openControlPanel: () => ipcRenderer.invoke('desktop:openControlPanel'),
+  /** KDE/macOS: open the desktop's own settings app from the header */
+  openSystemSettings: () => ipcRenderer.invoke('desktop:openSystemSettings'),
+  hasSystemSettings: () => ipcRenderer.invoke('desktop:hasSystemSettings'),
   setDefaultFileManager: () => ipcRenderer.invoke('desktop:setDefaultFileManager'),
   clearDefaultFileManager: () => ipcRenderer.invoke('desktop:clearDefaultFileManager'),
   dragOut: (files: string[]) => ipcRenderer.send('app:dragOut', files),
@@ -327,6 +330,7 @@ contextBridge.exposeInMainWorld('api', {
       return () => ipcRenderer.removeListener('app:open-path', fn)
     },
     launchPath: () => ipcRenderer.invoke('app:launchPath'),
+    version: () => ipcRenderer.invoke('app:version'),
     openViewer: (kind: 'gallery' | 'editor' | 'music' | 'video', file: string) =>
       ipcRenderer.invoke('app:openViewer', { kind, path: file }),
     setWallpaper: (p: string, fillMode?: string) =>

@@ -190,6 +190,21 @@ export const SearchIcon = () => (
     <path d="M15.5 15.5L20 20" />
   </S>
 )
+/** Zoom: the same magnifier plus or minus, so the pair reads as one control. */
+export const ZoomInIcon = ({ size = 15 }: { size?: number }) => (
+  <S size={size}>
+    <circle cx="11" cy="11" r="6" />
+    <path d="M15.5 15.5L20 20" />
+    <path d="M11 8.4v5.2M8.4 11h5.2" />
+  </S>
+)
+export const ZoomOutIcon = ({ size = 15 }: { size?: number }) => (
+  <S size={size}>
+    <circle cx="11" cy="11" r="6" />
+    <path d="M15.5 15.5L20 20" />
+    <path d="M8.4 11h5.2" />
+  </S>
+)
 /** A symbolic link: a thin chain, never a badge. */
 export const LinkIcon = ({ size = 15 }: { size?: number }) => (
   <S size={size}>

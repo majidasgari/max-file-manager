@@ -216,7 +216,7 @@ verb فقط روی **`Directory`** (پوشهٔ فایل‌سیستمی) و **`Dr
 مکس را با یک مسیر شل‌نیزم‌اسپیس صدا می‌زد، نه با مسیر پوشه:
 
 ```
-"Max File Manager.exe" "::{26EE0668-A00A-44D7-9371-BEB064C98683}"
+"Max. File Manager.exe" "::{26EE0668-A00A-44D7-9371-BEB064C98683}"
 ```
 
 نتیجه این بود که Control Panel باز نمی‌شد. حالا فقط پوشه‌های واقعی به مکس می‌آیند و پوشه‌های ویژه
@@ -249,7 +249,7 @@ verb فقط روی **`Directory`** (پوشهٔ فایل‌سیستمی) و **`Dr
 
 ```
 HKCU\Software\Microsoft\Windows\CurrentVersion\Run\MaxFileManagerWinE
-  = "<install>\resources\WinEHook.exe" --target "<install>\Max File Manager.exe"
+  = "<install>\resources\WinEHook.exe" --target "<install>\Max. File Manager.exe"
 ```
 
 با خاموش‌کردن گزینهٔ Win+E، مقدار Run پاک و هر نمونهٔ `WinEHook.exe` بسته می‌شود.ت

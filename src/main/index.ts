@@ -93,7 +93,15 @@ import {
   type DesktopApp
 } from './apps.ts'
 import { appIconFile } from './appicons.ts'
-import { revealFile, runCustomCommand, openShellNamespace, WINDOWS_CONTROL_PANEL, startFileDrag } from './desktop.ts'
+import {
+  revealFile,
+  runCustomCommand,
+  openShellNamespace,
+  WINDOWS_CONTROL_PANEL,
+  startFileDrag,
+  openSystemSettings,
+  systemSettingsCommand
+} from './desktop.ts'
 import { autoTerminal, listTerminals, openTerminal } from './terminals.ts'
 import { setDesktopWallpaper } from './wallpaper.ts'
 import { readTags, writeId3 } from './metadata.ts'
@@ -1036,7 +1044,7 @@ function ensureTray(labels: { show: string; quit: string }): void {
       const src = windowIcon()
       const image = src ? nativeImage.createFromPath(src) : nativeImage.createEmpty()
       tray = new Tray(image.resize({ width: 22, height: 22 }))
-      tray.setToolTip('Max File Manager')
+      tray.setToolTip('Max. File Manager')
       tray.on('click', showWindow)
       tray.on('double-click', showWindow)
     } catch {
@@ -1066,7 +1074,7 @@ function createWindow(): BrowserWindow {
   const transparent = frameless && chrome.rounded
   const saved = readBounds()
   const w = new BrowserWindow({
-    title: 'Max File Manager',
+    title: 'Max. File Manager',
     ...windowBounds(),
     minWidth: 780,
     minHeight: 480,
@@ -3115,6 +3123,14 @@ app.whenReady().then(async () => {
       ? openShellNamespace(WINDOWS_CONTROL_PANEL)
       : { error: 'windows only' }
   )
+  // the same header link on KDE/macOS: their own settings app, not ours
+  ipcMain.handle('desktop:openSystemSettings', () => openSystemSettings())
+  ipcMain.handle('desktop:hasSystemSettings', () => {
+    if (process.platform === 'darwin') return true
+    if (process.platform === 'win32') return true
+    return systemSettingsCommand() !== null
+  })
+  ipcMain.handle('app:version', () => app.getVersion())
   ipcMain.handle('desktop:setDefaultFileManager', async () => {
     const res = await setDefaultFileManager(process.execPath, app.getAppPath(), app.isPackaged)
     // remember what the classes' default verbs were so «undo» restores them exactly

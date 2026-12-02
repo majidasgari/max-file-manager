@@ -39,6 +39,8 @@ export type CommandId =
   | 'nextTab'
   | 'addressBar'
   | 'toggleView'
+  | 'zoomIn'
+  | 'zoomOut'
   | 'toggleLayout'
   | 'terminal'
   | 'reveal'
@@ -73,7 +75,7 @@ export const COMMANDS: CommandDef[] = [
   { id: 'trash', label: 'سطل بازیافت', key: 'F8', group: 'file' },
   { id: 'hardDelete', label: 'حذف قطعی', key: 'Shift+Delete', group: 'file', short: 'حذف قطعی' },
   { id: 'size', label: 'محاسبهٔ اندازه', key: 'F9', group: 'file', short: 'اندازه' },
-  { id: 'sync', label: 'همگام‌سازی با پنجرهٔ مقابل', key: 'Ctrl+Shift+Y', group: 'transfer', short: 'همگام‌سازی' },
+  { id: 'sync', label: 'همگام‌کردن', key: 'Ctrl+Shift+Y', group: 'transfer', short: 'همگام‌کردن' },
   { id: 'cloud', label: 'ابرها…', key: 'Ctrl+Shift+U', group: 'transfer' },
   { id: 'diff', label: 'مقایسهٔ دو فایل', key: 'Ctrl+Shift+Z', group: 'file' },
   { id: 'undo', label: 'واگرد', key: 'Ctrl+Z', group: 'file' },
@@ -92,6 +94,8 @@ export const COMMANDS: CommandDef[] = [
   { id: 'hidden', label: 'فایل‌های مخفی', key: 'Ctrl+H', group: 'view' },
   { id: 'bookmark', label: 'نشان‌کردن', key: 'Ctrl+D', group: 'view' },
   { id: 'toggleView', label: 'تعویض نما', key: 'Ctrl+Shift+V', group: 'view' },
+  { id: 'zoomIn', label: 'بزرگ‌نمایی', key: '', group: 'view', short: 'بزرگ‌نمایی' },
+  { id: 'zoomOut', label: 'کوچک‌نمایی', key: '', group: 'view', short: 'کوچک‌نمایی' },
   { id: 'toggleLayout', label: 'یک/دو پنجره', key: 'Ctrl+Shift+L', group: 'window' },
   { id: 'newTab', label: 'تب نو', key: 'Ctrl+T', group: 'tab' },
   { id: 'closeTab', label: 'بستن تب', key: 'Ctrl+W', group: 'tab' },

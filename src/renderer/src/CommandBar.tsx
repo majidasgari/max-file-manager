@@ -16,6 +16,8 @@ type Props = {
   shortcuts: Record<string, string>
   /** commands that exist but do not apply to what the active pane shows (e.g. a remote folder) */
   disabled?: CommandId[]
+  /** why one of them is off, for its tooltip; the default message is «remote folder» */
+  disabledReason?(id: CommandId): string | undefined
   /** no horizontal row: render only the header's ⋮ button and its all-commands menu */
   collapsed?: boolean
   onRun(id: CommandId, anchor?: { x: number; y: number }): void
@@ -27,7 +29,16 @@ const MORE = 34
  * The command bar. Every item is measured in an off-screen copy first, so a narrow window shows
  * a `…` button instead of silently cutting (or scrolling) the tail of the toolbar.
  */
-export function CommandBar({ items, mode, variant = 'compact', shortcuts, disabled = [], collapsed, onRun }: Props) {
+export function CommandBar({
+  items,
+  mode,
+  variant = 'compact',
+  shortcuts,
+  disabled = [],
+  disabledReason,
+  collapsed,
+  onRun
+}: Props) {
   const ribbon = variant === 'office'
   const bar = useRef<HTMLDivElement>(null)
   const probe = useRef<HTMLDivElement>(null)
@@ -188,7 +199,7 @@ export function CommandBar({ items, mode, variant = 'compact', shortcuts, disabl
         key={(hidden ? 'm:' : '') + id}
         className="cmdb"
         disabled={off}
-        title={`${labelOf(c)} (${formatAccel(shortcuts[id] ?? c.key)})${off ? ' — ' + t('برای پوشهٔ دور در دسترس نیست') : ''}`}
+        title={`${labelOf(c)} (${formatAccel(shortcuts[id] ?? c.key)})${off ? ' — ' + (disabledReason?.(id) ?? t('برای پوشهٔ دور در دسترس نیست')) : ''}`}
         tabIndex={hidden ? -1 : undefined}
         onClick={(ev) => {
           const r = ev.currentTarget.getBoundingClientRect()
@@ -210,7 +221,7 @@ export function CommandBar({ items, mode, variant = 'compact', shortcuts, disabl
         key={id}
         className="rb"
         disabled={off}
-        title={`${labelOf(c)} (${formatAccel(shortcuts[id] ?? c.key)})${off ? ' — ' + t('برای پوشهٔ دور در دسترس نیست') : ''}`}
+        title={`${labelOf(c)} (${formatAccel(shortcuts[id] ?? c.key)})${off ? ' — ' + (disabledReason?.(id) ?? t('برای پوشهٔ دور در دسترس نیست')) : ''}`}
         onClick={(ev) => {
           const r = ev.currentTarget.getBoundingClientRect()
           press(id, { x: r.left, y: r.bottom + 2 })

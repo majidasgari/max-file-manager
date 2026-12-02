@@ -1,5 +1,5 @@
 appId: tech.performai.maxfilemanager
-productName: Max File Manager
+productName: Max. File Manager
 directories:
   output: release
 files:

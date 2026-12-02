@@ -58,6 +58,53 @@ export function openShellNamespace(target: string): { ok: true } | { error: stri
 /** The Control Panel's own CLSID: what a «Control Panel» link hands over on Windows. */
 export const WINDOWS_CONTROL_PANEL = '::{26EE0668-A00A-44D7-9371-BEB064C98683}'
 
+/** The desktop's own settings app, in the order a KDE/GNOME/… session would ship it. */
+const LINUX_SETTINGS = [
+  'systemsettings',
+  'systemsettings6',
+  'systemsettings5',
+  'gnome-control-center',
+  'xfce4-settings-manager',
+  'mate-control-center',
+  'cinnamon-settings',
+  'lxqt-config',
+  'cosmic-settings'
+]
+
+/** The command that opens this desktop's settings, or null when we cannot find one. */
+export function systemSettingsCommand(): string | null {
+  if (process.platform !== 'linux') return null
+  return LINUX_SETTINGS.find((bin) => hasBin(bin)) ?? null
+}
+
+/**
+ * The header's «system settings» link: Control Panel on Windows, System Settings on KDE, and the
+ * macOS Settings app. The app's own sheet stays a separate button; this one never opens our UI.
+ */
+export function openSystemSettings(): { ok: true } | { error: string } {
+  if (process.platform === 'win32') return openShellNamespace(WINDOWS_CONTROL_PANEL)
+  if (process.platform === 'darwin') {
+    try {
+      const child = spawn('open', ['-b', 'com.apple.systempreferences'], { detached: true, stdio: 'ignore' })
+      child.on('error', () => {})
+      child.unref()
+      return { ok: true }
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : String(e) }
+    }
+  }
+  const cmd = systemSettingsCommand()
+  if (!cmd) return { error: 'برنامهٔ تنظیمات سیستم پیدا نشد' }
+  try {
+    const child = spawn(cmd, [], { detached: true, stdio: 'ignore' })
+    child.on('error', () => {})
+    child.unref()
+    return { ok: true }
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e) }
+  }
+}
+
 /**
  * Starts a real OS drag so the file can be dropped into Dolphin, a chat window, an upload field…
  * Called from `ipcRenderer.send` during `dragstart`.

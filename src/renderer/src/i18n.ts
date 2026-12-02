@@ -16,7 +16,7 @@ export const setLang = (l: Lang): void => {
   if (typeof document !== 'undefined') {
     document.documentElement.lang = lang
     document.documentElement.dir = lang === 'fa' ? 'rtl' : 'ltr'
-    document.title = lang === 'fa' ? 'مدیر فایل مکس' : 'Max File Manager'
+    document.title = lang === 'fa' ? 'مدیر فایل مکس' : 'Max. File Manager'
   }
   if (changed) for (const fn of listeners) fn()
 }
@@ -310,7 +310,15 @@ const EN: Record<string, string> = {
   'در فهرست والد نمایش داده نشود': 'Do not show in the parent folder',
   'پوشه‌های پنهان با نمایش فایل‌های مخفی دیده می‌شوند': 'Hidden folders appear with “show hidden files”',
   'پوشه‌هایی که از فهرست پنهان شده‌اند هم با این گزینه دیده می‌شوند': 'Folders hidden from listings appear with this too',
-  'مدیر فایل مکس': 'Max File Manager',
+  'مدیر فایل مکس': 'Max. File Manager',
+  'دربارهٔ مکس': 'About Max. File Manager',
+  'مدیر فایل دوپنجره برای KDE و ویندوز': 'Dual-pane file manager for KDE and Windows',
+  'سازندگان': 'Contributors',
+  'کتابخانه‌ها و دارایی‌ها': 'Libraries & assets',
+  'نسخه': 'Version',
+  'تنظیمات سیستم': 'System Settings',
+  'دکمهٔ تنظیمات سیستم در سربرگ': 'System settings button in the header',
+  'Control Panel در ویندوز، System Settings در KDE و Settings مک': 'Control Panel on Windows, System Settings on KDE, Settings on macOS',
   'تک‌پنجره': 'Single pane',
   'دوپنجره': 'Dual pane',
   'پنل پیش‌نمایش': 'Preview panel',
@@ -428,6 +436,7 @@ const EN: Record<string, string> = {
   'نمایش در فایل‌منیجر سیستم': 'Show in the system file manager',
   'ترمینال اینجا': 'Terminal here',
   'همگام‌سازی با پنجرهٔ مقابل': 'Sync with the other pane',
+  'همگام‌کردن': 'Synchronize',
   'مقایسهٔ دو فایل انتخاب‌شده': 'Compare selected files',
   'ذخیرهٔ قالب نمایش این پوشه': 'Save this folder’s view format',
   'اندازه از ایندکس (سریع)': 'Size from the index',
@@ -752,7 +761,7 @@ const EN: Record<string, string> = {
   'سقف پیش‌نمایش متن': 'Text preview limit',
   'کلید سراسری باز کردن': 'Global open shortcut',
   'ترکیب کلید': 'Key combination',
-  'Win+E مکس را باز کند': 'Win+E opens Max File Manager',
+  'Win+E مکس را باز کند': 'Win+E opens Max. File Manager',
   'روی ویندوز ترکیب‌هایی مثل Ctrl+Alt+M کار می‌کنند؛ خود Win+E گزینهٔ پایین را دارد':
     'On Windows combinations such as Ctrl+Alt+M register fine; Win+E itself is the option below',
   'ویندوز Win+E را داخل خود Explorer حل می‌کند و به کلید سراسری نمی‌دهد؛ یک هوک صفحه‌کلید همان کلید را به مکس می‌رساند (همان کاری که Directory Opus می‌کند)':
@@ -772,6 +781,9 @@ const EN: Record<string, string> = {
   'شبکه': 'Grid',
   'فشرده': 'Compact',
   'تعویض نما': 'Switch view',
+  'بزرگ‌نمایی': 'Zoom in',
+  'کوچک‌نمایی': 'Zoom out',
+  'فقط در نمای شبکه': 'grid view only',
   'تایتل‌بار': 'Title bar',
   'دکمه‌های پنجره': 'Window buttons',
   'نمایش پنجره': 'Show window',
@@ -1344,10 +1356,10 @@ const EN: Record<string, string> = {
   'اسکریپت اس‌کیوال (.sql)': 'SQL Script (.sql)',
   'فایل خالی…': 'Blank File…',
   'این نام از قبل وجود دارد': 'This name already exists',
-  'انتخابگر فایل مکس برای برنامه‌های دیگر': 'Use Max File Manager for file dialogs',
-  'فایرفاکس و برنامه‌های سازگار با XDG، دیالوگ باز کردن و ذخیره فایل را با مکس نمایش می‌دهند': 'Firefox and other XDG-aware apps open and save files with Max File Manager',
-  'انتخابگر فایل مکس فعال شد': 'Max File Manager file picker enabled',
-  'انتخابگر فایل مکس غیرفعال شد': 'Max File Manager file picker disabled',
+  'انتخابگر فایل مکس برای برنامه‌های دیگر': 'Use Max. File Manager for file dialogs',
+  'فایرفاکس و برنامه‌های سازگار با XDG، دیالوگ باز کردن و ذخیره فایل را با مکس نمایش می‌دهند': 'Firefox and other XDG-aware apps open and save files with Max. File Manager',
+  'انتخابگر فایل مکس فعال شد': 'Max. File Manager file picker enabled',
+  'انتخابگر فایل مکس غیرفعال شد': 'Max. File Manager file picker disabled',
   'دسکتاپ': 'Desktop',
   'دانلودها': 'Downloads',
   'نام فایل': 'File name',

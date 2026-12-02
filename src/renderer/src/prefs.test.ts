@@ -257,6 +257,27 @@ test('toolbar: visible by default, only an explicit false hides it', () => {
   assert.equal(mergePrefs({ toolbarVisible: 'no' as never }).toolbarVisible, true)
 })
 
+test('toolbar: v3 puts the zoom pair at the head of the view group once', () => {
+  const old = [
+    'newItem', 'copy', 'move', 'sync', 'edit', 'rename', 'trash', 'size',
+    'look', 'previewPane', 'undo', 'newTab', 'flat', 'dupes', 'terminal'
+  ]
+  const p = mergePrefs({ prefsVersion: 2, toolbar: old })
+  assert.equal(p.prefsVersion, 3)
+  assert.deepEqual(p.toolbar.slice(8, 11), ['zoomOut', 'zoomIn', 'look'])
+  // merging the migrated value again must not add it twice
+  const again = mergePrefs({ ...p })
+  assert.equal(again.toolbar.filter((id) => id === 'zoomIn').length, 1)
+  assert.equal(again.toolbar.filter((id) => id === 'zoomOut').length, 1)
+  // a custom toolbar with no view command still gains them, at the end
+  assert.deepEqual(mergePrefs({ prefsVersion: 2, toolbar: ['newItem', 'copy', 'trash'] }).toolbar.slice(-2), [
+    'zoomOut',
+    'zoomIn'
+  ])
+  // the shipped default carries them too
+  assert.ok(DEFAULT_TOOLBAR.includes('zoomIn') && DEFAULT_TOOLBAR.includes('zoomOut'))
+})
+
 test('folder view memory: on by default and only stored views are gated', () => {
   // an old prefs file without the key gets the default, nonsense is not trusted either
   assert.equal(mergePrefs({}).rememberFolderView, true)

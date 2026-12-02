@@ -85,7 +85,7 @@ export function PortalPicker() {
       setRequest(req)
       setFileName(req?.currentName ?? '')
       setDir(req?.currentFolder || merged.pickerLastDir || homeDir)
-      document.title = req?.title || 'Max File Manager'
+      document.title = req?.title || 'Max. File Manager'
     })().catch((e) => {
       if (live) setError(e instanceof Error ? e.message : String(e))
     })

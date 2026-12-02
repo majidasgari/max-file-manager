@@ -60,6 +60,7 @@ import { WindowButtons } from './WindowButtons'
 import { CommandBar } from './CommandBar'
 import { BookmarkBar } from './BookmarkBar'
 import { BookmarkNameDialog } from './BookmarkNameDialog'
+import { AboutDialog } from './AboutDialog'
 import { isProgramName } from '../../shared/program.ts'
 import { profileUri } from '../../shared/remote-profile.ts'
 import { pairKey } from '../../shared/sync.ts'
@@ -332,6 +333,10 @@ export default function App() {
   const [markRowMenu, setMarkRowMenu] = useState<{ path: string; x: number; y: number } | null>(null)
   const [cloudRowMenu, setCloudRowMenu] = useState<{ binding: CloudBinding; x: number; y: number } | null>(null)
   const [markRename, setMarkRename] = useState<{ path: string; tick: number } | null>(null)
+  const [aboutOpen, setAboutOpen] = useState(false)
+  const [appVersion, setAppVersion] = useState('')
+  /** KDE/macOS have a settings app of their own; Windows uses the Control Panel button instead */
+  const [sysSettings, setSysSettings] = useState(false)
   /** bookmark path → folder colour/icon, so the sidebar shows the folder's own glyph */
   const [markIcons, setMarkIcons] = useState<Record<string, { color?: string; icon?: string }>>({})
   /** folder path → own colour/icon for the tab strip */
@@ -760,6 +765,8 @@ export default function App() {
       setRemotes(remoteProfiles)
       void api.cloud.list().then(setClouds, () => undefined)
       void api.labelPalette().then(setPalette)
+      void api.app.version().then(setAppVersion, () => undefined)
+      void api.hasSystemSettings().then(setSysSettings, () => undefined)
       const s: any = st ?? {}
       const p = mergePrefs(s.prefs ?? migrateLegacy(s))
       setPrefs(p)
@@ -3984,6 +3991,8 @@ export default function App() {
       ),
     addressBar: () => setAddrTicks((ticks) => ticks.map((n, j) => (j === active ? n + 1 : n))),
     toggleView: () => setView(cycleView(viewOf(active))),
+    zoomIn: () => updatePrefs({ tileSize: Math.min(240, prefs.tileSize + 8) }),
+    zoomOut: () => updatePrefs({ tileSize: Math.max(80, prefs.tileSize - 8) }),
     toggleLayout: () => updatePrefs({ layout: prefs.layout === 'dual' ? 'single' : 'dual' }),
     terminal: () => {
       if (remoteGuard(tabOf(panes![active]))) return
@@ -4591,10 +4600,19 @@ export default function App() {
   const syncDir: SyncMode = syncOpen
     ? (prefs.syncPairDirs[pairKey(syncOpen.left, syncOpen.right)] ?? syncJob?.direction ?? 'ltr')
     : 'ltr'
-  const toolbarDisabled: CommandId[] =
-    isRemotePath(curPath)
-      ? (['flat', 'dupes', 'diff', 'compress', 'extract', 'terminal', 'look', 'saveFormat', 'indexSizes'] as CommandId[])
-      : []
+  const remoteOff: CommandId[] = isRemotePath(curPath)
+    ? ['flat', 'dupes', 'diff', 'compress', 'extract', 'terminal', 'look', 'saveFormat', 'indexSizes']
+    : []
+  // zoom only has a visible effect on the grid's tiles
+  const gridOff: CommandId[] = activeView === 'grid' ? [] : ['zoomIn', 'zoomOut']
+  const toolbarDisabled: CommandId[] = [...remoteOff, ...gridOff]
+  // commands whose meaning is the other pane: pointless while only one pane is on screen
+  const dualOnly: CommandId[] = ['copy', 'move', 'sync']
+  const barItems = (prefs.toolbar as CommandId[]).filter(
+    (id) => prefs.layout === 'dual' || !dualOnly.includes(id)
+  )
+  const barDisabledReason = (id: CommandId) =>
+    id === 'zoomIn' || id === 'zoomOut' ? t('فقط در نمای شبکه') : undefined
   const runBarCommand = (id: CommandId, anchor?: { x: number; y: number }) => {
     if (id === 'newItem') openNewMenu(anchor)
     else RUN[id]?.()
@@ -4638,10 +4656,11 @@ export default function App() {
         {!drivesPageOpen && !prefs.toolbarVisible && prefs.toolbar.length > 0 && (
           <CommandBar
             collapsed
-            items={prefs.toolbar as CommandId[]}
+            items={barItems}
             mode={prefs.toolbarMode}
             shortcuts={prefs.shortcuts}
             disabled={toolbarDisabled}
+            disabledReason={barDisabledReason}
             onRun={runBarCommand}
           />
         )}
@@ -4693,15 +4712,26 @@ export default function App() {
         >
           {hidden ? <EyeIcon /> : <EyeOffIcon />}
         </button>
-        {api.platform === 'win32' && (
-          <button
-            className="tb"
-            title={t('کنترل پنل ویندوز')}
-            onClick={() => void api.openControlPanel()}
-          >
-            <ControlPanelIcon />
-          </button>
-        )}
+        {prefs.headerSystemSettings &&
+          (api.platform === 'win32' ? (
+            <button
+              className="tb"
+              title={t('کنترل پنل ویندوز')}
+              onClick={() => void api.openControlPanel()}
+            >
+              <ControlPanelIcon />
+            </button>
+          ) : (
+            sysSettings && (
+              <button
+                className="tb"
+                title={t('تنظیمات سیستم')}
+                onClick={() => void api.openSystemSettings()}
+              >
+                <ControlPanelIcon />
+              </button>
+            )
+          ))}
         <button
           className={'tb' + (settingsOpen ? ' on' : '')}
           title={t(t('تنظیمات'))}
@@ -4731,11 +4761,12 @@ export default function App() {
 
       {!drivesPageOpen && prefs.toolbarVisible && prefs.toolbar.length > 0 && (
         <CommandBar
-          items={prefs.toolbar as CommandId[]}
+          items={barItems}
           mode={prefs.toolbarMode}
           variant={prefs.toolbarStyle}
           shortcuts={prefs.shortcuts}
           disabled={toolbarDisabled}
+          disabledReason={barDisabledReason}
           onRun={runBarCommand}
         />
       )}
@@ -4775,6 +4806,7 @@ export default function App() {
             })
           }}
           onChange={updatePrefs}
+          onAbout={() => setAboutOpen(true)}
           onClose={() => {
             setSettingsOpen(false)
             setPrefsOpenPage(null)
@@ -5889,6 +5921,8 @@ export default function App() {
           onClose={() => setSymlinkFor(null)}
         />
       )}
+
+      {aboutOpen && <AboutDialog version={appVersion} onClose={() => setAboutOpen(false)} />}
 
       {markRename && (
         <BookmarkNameDialog

@@ -34,7 +34,9 @@ import {
   StarIcon,
   TrashIcon,
   UndoIcon,
-  XIcon
+  XIcon,
+  ZoomInIcon,
+  ZoomOutIcon
 } from './Icons'
 import type { CommandId } from './commands'
 
@@ -75,6 +77,8 @@ export const CMD_ICON: Record<CommandId, JSX.Element> = {
   nextTab: <SplitIcon />,
   addressBar: <PinIcon />,
   toggleView: <GridIcon />,
+  zoomIn: <ZoomInIcon />,
+  zoomOut: <ZoomOutIcon />,
   toggleLayout: <SplitIcon />,
   terminal: <ChevronLeftIcon />,
   reveal: <DriveIcon />,

@@ -2778,6 +2778,44 @@ input {
 .dialog.bookmark-name {
   width: 420px;
 }
+
+/* ---------- about ---------- */
+.dialog.about {
+  width: 460px;
+}
+.about-lead {
+  margin: -4px 0 0;
+  color: var(--dim);
+  font-size: 12px;
+}
+.about-block h3 {
+  margin: 0 0 6px;
+  color: var(--dim);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.about-block ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+}
+.about-libs li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.about-license {
+  color: var(--dim);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
 .seg {
   display: flex;
   gap: 2px;

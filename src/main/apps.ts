@@ -1231,7 +1231,7 @@ export async function setDefaultFileManagerWindows(
     const base = `HKCU\\Software\\Classes\\${cls}\\shell`
     const verb = `${base}\\${WIN_FM_VERB}`
     const steps = [
-      ['add', verb, '/ve', '/d', 'Open with Max File Manager', '/f'],
+      ['add', verb, '/ve', '/d', 'Open with Max. File Manager', '/f'],
       ['add', `${verb}\\command`, '/ve', '/d', command, '/f'],
       ['add', base, '/ve', '/d', WIN_FM_VERB, '/f']
     ]
@@ -1413,7 +1413,7 @@ export async function setDefaultFileManager(
 Type=Application
 Version=1.0
 Name=مدیر فایل مکس
-Name[en]=Max File Manager
+Name[en]=Max. File Manager
 Comment=File manager (dual pane, tabs, sync)
 Comment[en]=Dual-pane file manager
 Exec=${bin} ${dir} --open %U

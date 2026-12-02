@@ -96,6 +96,8 @@ type Props = {
   /** a cloud run touched local files: the caller reloads the visible panes */
   onCloudChanged(): void
   onChange(patch: Partial<Prefs>): void
+  /** the About sheet lives in the app, this only asks for it */
+  onAbout(): void
   onClose(): void
 }
 
@@ -108,6 +110,7 @@ export function Preferences({
   onOpenFolder,
   onCloudChanged,
   onChange,
+  onAbout,
   onClose
 }: Props) {
   const [extInput, setExtInput] = useState('')
@@ -404,6 +407,7 @@ export function Preferences({
             </button>
           ))}
           <span className="spacer" />
+          <button className="prefs-tab" onClick={onAbout}>{t('دربارهٔ مکس')}</button>
           <button className="prefs-tab" onClick={onClose}>{t('بستن')}</button>
         </nav>
 
@@ -566,7 +570,7 @@ export function Preferences({
                   </span>
                   <span className="font-sample-tag">{hoverFont ? t('پیش‌نمایش') : t('فونت فعلی')}</span>
                 </div>
-                <div className="font-sample-lg">مدیر فایل مکس · Max File Manager</div>
+                <div className="font-sample-lg">مدیر فایل مکس · Max. File Manager</div>
                 <div className="font-sample-body">پوشه‌ها، پرونده‌ها، برچسب‌ها · ۱۴۰۵/۰۹/۰۳ · Aa 0123</div>
                 <div className="font-sample-bold">تأیید · لغو · حذف — OK Cancel Delete</div>
                 <div className="font-sample-path" dir="ltr">
@@ -618,6 +622,11 @@ export function Preferences({
                   'titlebarSide',
                   prefs.titlebar === 'system'
                 )
+              )}
+              {row(
+                t('دکمهٔ تنظیمات سیستم در سربرگ'),
+                t('Control Panel در ویندوز، System Settings در KDE و Settings مک'),
+                check(prefs.headerSystemSettings, 'headerSystemSettings')
               )}
             </>
           )}
