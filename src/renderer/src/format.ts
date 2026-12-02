@@ -831,3 +831,13 @@ export function errText(e: unknown): string {
   const raw = e instanceof Error ? e.message : String(e)
   return raw.replace(/^Error invoking remote method '[^']+':\s*(?:[A-Za-z]*Error:\s*)?/, '')
 }
+
+/** `1..n` is the track to show straight away, `0` means subtitles start off. */
+export function defaultSubtitleTrack(tracks: { label: string; lang: string }[]): number {
+  const persian = tracks.findIndex(
+    (t) => /^(fa|fas|per|pes)([-_]|$)/i.test(t.lang) || /persian|فارسی/i.test(t.label)
+  )
+  if (persian >= 0) return persian + 1
+  // a lone track (usually a subtitle file shipped with the video) needs no decision from the user
+  return tracks.length === 1 ? 1 : 0
+}

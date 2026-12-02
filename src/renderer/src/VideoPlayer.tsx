@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { api, type PlayerChapter, type PlayerSubtitle } from './api'
 import { getLang, t } from './i18n.ts'
-import { clock, fa } from './format'
+import { clock, defaultSubtitleTrack, fa } from './format'
 import {
   CameraIcon,
   ExitFullscreenIcon,
@@ -117,7 +117,7 @@ export function VideoPlayer({
       return url
     })
     setUrls(made)
-    setCc(0)
+    setCc(defaultSubtitleTrack(subtitles))
     setCcMenu(false)
     pending.current += 1
     return () => {

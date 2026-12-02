@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { setLang } from './i18n.ts'
 import test from 'node:test'
-import {clock, seekTarget, errText, childPathIn, thumbUrl, audioTargets, baseName, cleanMarkNames, crumbs, dirOf, groupEntries, isAbsolutePath, isIgnoredName, isNavigablePath, isRemotePath, fa, fileUri, fmtDate, fmtSize, groupLabel, joinPath, kindOf, matchCustomCommand, mediaUrl, menuTargets, modeString, navIndex, openAction, opensInEditor, orderEntries, parsePlaylist, isPlaylistName, archiveBrowseAllowed, isZipName, normalizePath, permLevel, permMode, planRename, reorderItem, sidewaysMove, sortEntries, terminalDir, toJalali, typeLabel, downloadUrl} from './format.ts'
+import {clock, seekTarget, errText, childPathIn, defaultSubtitleTrack, thumbUrl, audioTargets, baseName, cleanMarkNames, crumbs, dirOf, groupEntries, isAbsolutePath, isIgnoredName, isNavigablePath, isRemotePath, fa, fileUri, fmtDate, fmtSize, groupLabel, joinPath, kindOf, matchCustomCommand, mediaUrl, menuTargets, modeString, navIndex, openAction, opensInEditor, orderEntries, parsePlaylist, isPlaylistName, archiveBrowseAllowed, isZipName, normalizePath, permLevel, permMode, planRename, reorderItem, sidewaysMove, sortEntries, terminalDir, toJalali, typeLabel, downloadUrl} from './format.ts'
 
 type Entry = {
   name: string
@@ -691,4 +691,13 @@ test('clock and seekTarget', () => {
   assert.equal(seekTarget(-5, 300), 0)
   assert.equal(seekTarget(999, 300), 300)
   assert.equal(seekTarget(42, Number.NaN), 0)
+})
+
+test('the right subtitle track starts on its own', () => {
+  assert.equal(defaultSubtitleTrack([]), 0)
+  assert.equal(defaultSubtitleTrack([{ label: 'EN', lang: 'en' }]), 1)
+  assert.equal(defaultSubtitleTrack([{ label: 'EN', lang: 'en' }, { label: 'FA', lang: 'fa' }]), 2)
+  assert.equal(defaultSubtitleTrack([{ label: 'ZarFilm', lang: 'per' }, { label: 'EN', lang: 'en' }]), 1)
+  assert.equal(defaultSubtitleTrack([{ label: 'Persian', lang: '' }, { label: 'EN', lang: 'en' }]), 1)
+  assert.equal(defaultSubtitleTrack([{ label: 'EN', lang: 'en' }, { label: 'DE', lang: 'de' }]), 0)
 })
