@@ -323,6 +323,12 @@ contextBridge.exposeInMainWorld('api', {
       return () => ipcRenderer.removeListener('job:update', fn)
     }
   },
+  pdf: {
+    /** the optional PDF editor: the file's bytes, never a URL */
+    read: (path: string) => ipcRenderer.invoke('pdf:read', path),
+    /** writes the annotated PDF back over the same file (one .mfm-backup is kept) */
+    save: (path: string, bytes: Uint8Array) => ipcRenderer.invoke('pdf:save', path, bytes)
+  },
   app: {
     onOpenPath: (cb: (p: string) => void) => {
       const fn = (_e: unknown, p: string) => cb(p)

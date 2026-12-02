@@ -944,15 +944,20 @@ export type Api = {
     clear(): Promise<void>
     onUpdate(cb: (job: Job) => void): () => void
   }
+  /** the optional EmbedPDF editor: bytes in, annotated PDF back over the same file */
+  pdf: {
+    read(path: string): Promise<{ bytes: Uint8Array } | { error: string }>
+    save(path: string, bytes: Uint8Array): Promise<{ ok: true } | { error: string }>
+  }
   app: {
     onOpenPath(cb: (p: string) => void): () => void
     /** the path the process was launched with (null when started normally) */
     launchPath(): Promise<string | null>
     /** the app's own version, for the About sheet */
     version(): Promise<string>
-    /** open the image viewer, text editor, music player or video window */
+    /** open the image viewer, text editor, music player, video or PDF editor window */
     openViewer(
-      kind: 'gallery' | 'editor' | 'music' | 'video',
+      kind: 'gallery' | 'editor' | 'music' | 'video' | 'pdf',
       path: string
     ): Promise<{ ok: true } | { error: string }>
     /** KDE/Plasma only: make an image the desktop background, optionally with a `-f` fill mode */

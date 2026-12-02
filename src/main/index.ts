@@ -905,7 +905,7 @@ function windowIcon(): string | undefined {
  * Plasma 6.6) and Windows honour a per-window icon; macOS has one Dock icon per app, so there it
  * only ever changes the window/title icon. A missing PNG falls back to the app icon.
  */
-function standaloneIcon(kind: 'gallery' | 'editor' | 'music' | 'video'): string | undefined {
+function standaloneIcon(kind: 'gallery' | 'editor' | 'music' | 'video' | 'pdf'): string | undefined {
   return iconFile(`icon-${kind}`) ?? windowIcon()
 }
 
@@ -1207,17 +1207,18 @@ let lastMusicState: unknown = null
 const durationCache = new Map<string, { mtime: number; dur: number }>()
 
 const STANDALONE_SIZE: Record<
-  'gallery' | 'editor' | 'music' | 'video',
+  'gallery' | 'editor' | 'music' | 'video' | 'pdf',
   { w: number; h: number; minW: number; minH: number }
 > = {
   gallery: { w: 1100, h: 760, minW: 520, minH: 380 },
   editor: { w: 980, h: 720, minW: 520, minH: 380 },
   music: { w: 1080, h: 660, minW: 760, minH: 460 },
-  video: { w: 1200, h: 780, minW: 720, minH: 420 }
+  video: { w: 1200, h: 780, minW: 720, minH: 420 },
+  pdf: { w: 1220, h: 880, minW: 760, minH: 480 }
 }
 
 function openStandalone(
-  kind: 'gallery' | 'editor' | 'music' | 'video',
+  kind: 'gallery' | 'editor' | 'music' | 'video' | 'pdf',
   file: string
 ): { ok: true } | { error: string } {
   try {
@@ -1287,7 +1288,9 @@ function openStandalone(
         ? { music: '1', path: file }
         : kind === 'video'
           ? { video: '1', path: file }
-          : { [kind === 'gallery' ? 'gallery' : 'editor']: '1', path: file }
+          : kind === 'pdf'
+            ? { pdf: '1', path: file }
+            : { [kind === 'gallery' ? 'gallery' : 'editor']: '1', path: file }
     const devUrl = process.env['ELECTRON_RENDERER_URL']
     if (devUrl) {
       const url = new URL(devUrl)
@@ -2945,6 +2948,38 @@ app.whenReady().then(async () => {
     engine.createFile(dir, name, content)
   )
   ipcMain.handle('app:launchPath', () => firstPath)
+  /**
+   * The optional PDF editor reads the file as bytes (the viewer never fetches a URL) and writes
+   * the annotated PDF back over it. One backup of the untouched file is kept beside it.
+   */
+  ipcMain.handle('pdf:read', async (_e, p: string) => {
+    if (typeof p !== 'string' || !path.isAbsolute(p)) return { error: 'مسیر نامعتبر' }
+    try {
+      const st = await fs.stat(p)
+      if (!st.isFile()) return { error: 'فایل نیست' }
+      if (st.size > 512 * 1024 * 1024) return { error: 'فایل بزرگ‌تر از ۵۱۲ مگابایت است' }
+      return { bytes: new Uint8Array(await fs.readFile(p)) }
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : String(e) }
+    }
+  })
+  ipcMain.handle('pdf:save', async (_e, p: string, bytes: Uint8Array) => {
+    if (typeof p !== 'string' || !path.isAbsolute(p)) return { error: 'مسیر نامعتبر' }
+    if (!(bytes instanceof Uint8Array) || bytes.byteLength < 5) return { error: 'دادهٔ PDF نامعتبر' }
+    // the bytes come from the renderer: only ever write something that really is a PDF
+    const head = Buffer.from(bytes.subarray(0, 5)).toString('latin1')
+    if (head !== '%PDF-') return { error: 'دادهٔ PDF نامعتبر' }
+    try {
+      const backup = `${p}.mfm-backup`
+      if (!existsSync(backup)) await fs.copyFile(p, backup).catch(() => undefined)
+      const tmp = path.join(path.dirname(p), `.${path.basename(p)}.mfm-${process.pid}.tmp`)
+      await fs.writeFile(tmp, bytes)
+      await fs.rename(tmp, p)
+      return { ok: true }
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : String(e) }
+    }
+  })
   ipcMain.handle('app:openViewer', (_e, a: { kind?: string; path?: string }) => {
     const p = a?.path ?? ''
     const kind =
@@ -2954,7 +2989,9 @@ app.whenReady().then(async () => {
           ? 'music'
           : a?.kind === 'video'
             ? 'video'
-            : 'gallery'
+            : a?.kind === 'pdf'
+              ? 'pdf'
+              : 'gallery'
     // the music window is also a view of the playlist, so an empty path is legitimate there
     if (!isRemotePath(p) && !path.isAbsolute(p) && !(kind === 'music' && p === '')) {
       return { error: 'bad_path' }

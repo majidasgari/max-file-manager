@@ -7913,6 +7913,18 @@ button.bd-row:hover {
   font-variant-numeric: tabular-nums;
 }
 
+/* ---------- optional PDF editor window ---------- */
+.pdfwin {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  background: var(--panel);
+}
+.pdfwin-body {
+  flex: 1;
+  min-height: 0;
+}
+
 /* ---------- embedded video player ---------- */
 .preview-body.video {
   padding: 0;

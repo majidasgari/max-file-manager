@@ -1958,6 +1958,11 @@ export default function App() {
       go(i, e.path)
       return
     }
+    // the optional PDF editor: its own window, annotations saved back into the same file
+    if (prefs.pdfEditor && (e.ext || '').toLowerCase() === 'pdf') {
+      void api.app.openViewer('pdf', e.path)
+      return
+    }
     // thumbnail („gallery") view opens the viewer/editor in its own window, so the file manager
     // stays visible behind it; the list keeps the inline editor and the in-window gallery
     if (viewOf(i) === 'grid' && isImage(e.ext)) {
@@ -3011,6 +3016,9 @@ export default function App() {
         if (path) setOpenWith(path)
         else if (curPath) setOpenWith(curPath)
         break
+      case 'pdfEdit':
+        if (path) void api.app.openViewer('pdf', path)
+        break
       case 'openNewWindow':
         if (path) {
           const picked = entryOf(active, path)
@@ -3457,6 +3465,9 @@ export default function App() {
           ]
         : []),
       { id: 'preview', label: t('پیش‌نمایش'), icon: <PreviewIcon /> },
+      ...(prefs.pdfEditor && entry && !entry.dir && (entry.ext || '').toLowerCase() === 'pdf'
+        ? [{ id: 'pdfEdit', label: t('ویرایش PDF…'), icon: <DocIcon /> } as MenuItem]
+        : []),
       ...(extractQuick.length
         ? ([{ sep: true }, ...extractQuick, { sep: true }] as MenuItem[])
         : []),

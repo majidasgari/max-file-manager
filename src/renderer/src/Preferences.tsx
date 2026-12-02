@@ -1564,6 +1564,12 @@ export function Preferences({
 
           {page === 'media' && (
             <>
+              <div className="pref-group">{t('PDF')}</div>
+              {row(
+                t('ویرایشگر PDF (EmbedPDF)'),
+                t('کلیک روی PDF پنجرهٔ ویرایشگر را با هایلایت، یادداشت و امضا باز می‌کند؛ «ذخیره» روی همان فایل می‌نویسد'),
+                check(prefs.pdfEditor, 'pdfEditor')
+              )}
               <div className="pref-group">{t('تصویر و گالری')}</div>
               {row(
                 t('قالب ذخیرهٔ تصویر'),

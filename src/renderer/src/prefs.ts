@@ -74,6 +74,8 @@ export type Prefs = {
   sideWidth: number
   /** share of the first pane in dual layout (0.2–0.8, default 0.5) */
   dualSplit: number
+  /** the optional EmbedPDF editor for PDFs (annotations saved back into the file) */
+  pdfEditor: boolean
   columns: ColId[]
   /** pixel width per optional column; a missing entry uses the built-in width */
   colWidths: Record<string, number>
@@ -336,6 +338,7 @@ export const DEFAULTS: Prefs = {
   showSymlink: false,
   sideWidth: 0.5,
   dualSplit: 0.5,
+  pdfEditor: false,
   columns: ['type', 'size', 'date'],
   colWidths: {},
   gridMeta: ['size'],
@@ -709,6 +712,7 @@ export function mergePrefs(
     rounded: p.rounded !== false,
     tabShape: p.tabShape === 'pill' ? 'pill' : 'classic',
     layout: p.layout === 'single' ? 'single' : 'dual',
+    pdfEditor: p.pdfEditor === true,
     sidebar: p.sidebar === 'float' ? 'float' : 'docked',
     sidebarOpen: p.sidebarOpen !== false,
     sidebarWidth:
