@@ -9,6 +9,7 @@ org.freedesktop.FileManager1 DBus interface.
 
 import sys
 import os
+import shutil
 import subprocess
 from urllib.parse import urlparse, unquote
 
@@ -44,12 +45,21 @@ def uri_to_path(uri: str) -> str:
     return uri
 
 def find_launcher():
+    """The command that starts Max File Manager.
+
+    The installed entry point comes first: it is what the desktop launcher and the folder handler
+    use, and it needs no app directory. Only a checkout without one falls back to its own Electron,
+    which does need the app directory as its first argument.
+    """
+    installed = shutil.which('max-file-manager')
+    if installed:
+        return [installed]
     script_dir = os.path.dirname(os.path.abspath(__file__))
     repo_root = os.path.abspath(os.path.join(script_dir, '..', '..'))
     electron_bin = os.path.join(repo_root, 'node_modules', '.bin', 'electron')
     if os.path.exists(electron_bin) and os.path.exists(os.path.join(repo_root, 'package.json')):
         return [electron_bin, repo_root]
-    return ["max-file-manager"]
+    return ['max-file-manager']
 
 def open_paths(uris):
     launcher = find_launcher()
@@ -58,7 +68,12 @@ def open_paths(uris):
         if not p:
             continue
         try:
-            cmd = launcher + [p]
+            # `--open` names the target outright. A dev launch carries its app directory as the first
+            # argument, and the single-instance lock can hand this argv to a *different* build (the
+            # installed one, whose app path is resources/app.asar): that build then read the checkout
+            # directory as the folder to open, so every «open containing folder» showed
+            # /data/Codes/max-file-manager instead of the real one.
+            cmd = launcher + ['--open', p]
             subprocess.Popen(
                 cmd,
                 stdout=subprocess.DEVNULL,
@@ -94,7 +109,11 @@ class FileManager1Service:
         pass
 
     def on_name_lost(self, conn, name):
-        pass
+        # Another handler owns the name (KDE's plasma-dolphin when it is not masked) or the bus went
+        # away; a bridge that cannot answer must not linger as a silent process.
+        loop = getattr(self, 'loop', None)
+        if loop is not None:
+            loop.quit()
 
     def handle_method_call(self, conn, sender, object_path, interface_name, method_name, parameters, invocation):
         uris, startup_id = parameters.unpack()
@@ -104,6 +123,7 @@ class FileManager1Service:
 def main():
     service = FileManager1Service()
     loop = GLib.MainLoop()
+    service.loop = loop
     try:
         loop.run()
     except KeyboardInterrupt:

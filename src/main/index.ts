@@ -74,6 +74,8 @@ import { fitWindow } from './window-bounds.ts'
 import {
   clearDefaultFileManagerWindows,
   defaultApp,
+  fileManager1Bridge,
+  installFileManager1Service,
   isDefaultFileManager,
   isRunnableFile,
   launchApp,
@@ -87,6 +89,7 @@ import {
   setDefaultApp,
   setDefaultFileManager,
   shortcutTarget,
+  startFileManager1Bridge,
   type DesktopApp
 } from './apps.ts'
 import { appIconFile } from './appicons.ts'
@@ -1339,6 +1342,21 @@ async function serveThumb(req: Request): Promise<Response> {
 
 app.whenReady().then(async () => {
   void initPlayer()
+  // A FileManager1 service file left by another build — a checkout that has since moved, or a path
+  // inside app.asar — would send every «open containing folder» nowhere useful, so it is converged
+  // on start whenever this app is what the desktop opens folders with.
+  void (async () => {
+    if (process.platform !== 'linux') return
+    if (!(await isDefaultFileManager().catch(() => false))) return
+    const bridge = await fileManager1Bridge(
+      app.getAppPath(),
+      app.isPackaged,
+      process.resourcesPath ?? ''
+    ).catch(() => null)
+    if (!bridge) return
+    await installFileManager1Service(bridge).catch(() => false)
+    await startFileManager1Bridge(bridge)
+  })()
   // Remote files are materialized here before the renderer sees a path; the version in the URL
   // keeps a changed remote file from being served from an old cache entry.
   remoteCache = createRemoteCache({

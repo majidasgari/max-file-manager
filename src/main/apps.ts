@@ -1308,6 +1308,89 @@ export async function clearDefaultFileManagerWindows(
   return { ok: true }
 }
 
+/** Bus names desktop applications ask for when they show a folder; the second one is dolphin's own. */
+const FILE_MANAGER1_NAMES = ['org.freedesktop.FileManager1', 'org.kde.dolphin.FileManager1'] as const
+
+/**
+ * The FileManager1 bridge as a *runnable file*. Nothing inside app.asar can be executed, so a
+ * packaged build uses the copy electron-builder puts beside the archive (`linux.extraResources`);
+ * a checkout uses the script in its own tree.
+ */
+export async function fileManager1Bridge(
+  appPath: string,
+  packaged: boolean,
+  resourcesPath: string
+): Promise<string | null> {
+  const candidates = packaged
+    ? [path.join(resourcesPath, 'filemanager1-bridge.py')]
+    : [path.join(appPath, 'src', 'main', 'filemanager1-bridge.py')]
+  for (const file of candidates) {
+    if (await fs.access(file).then(() => true, () => false)) return file
+  }
+  return null
+}
+
+/** Stops a bridge still running another build's script, so the bus activates the one just written. */
+function stopBridge(script: string): void {
+  if (!path.isAbsolute(script) || path.basename(script) !== 'filemanager1-bridge.py') return
+  try {
+    execFile('pkill', ['-f', script], { timeout: 2000 }, () => undefined)
+  } catch {
+    // no pkill: the old bridge keeps the name until the session ends, nothing else to do
+  }
+}
+
+/**
+ * Starts the bridge when this build's copy is not already running.
+ *
+ * Owning the bus name matters more than the activation file: KDE registers
+ * `org.freedesktop.FileManager1` for `plasma-dolphin.service`, and while that unit is masked a call
+ * that has to *activate* a handler fails with «UnitMasked». A running handler simply answers.
+ */
+export async function startFileManager1Bridge(script: string): Promise<void> {
+  const running = await new Promise<boolean>((resolve) => {
+    try {
+      execFile('pgrep', ['-f', script], (err, out) => resolve(!err && String(out ?? '').trim() !== ''))
+    } catch {
+      resolve(false)
+    }
+  })
+  if (running) return
+  try {
+    const child = spawn(script, [], { detached: true, stdio: 'ignore' })
+    child.on('error', () => undefined)
+    child.unref()
+  } catch {
+    // the bridge is optional: without it the desktop simply keeps its own handler
+  }
+}
+
+/**
+ * Points `org.freedesktop.FileManager1` at `bridge` — the name Firefox, Chrome, VS Code and
+ * Telegram call for «open containing folder»/«show in folder».
+ *
+ * Each build writes its own path: a checkout's service file names a script inside that checkout
+ * (it breaks as soon as the checkout moves, and the request then arrived carrying the checkout's
+ * app directory), and a packaged build must not name a path inside app.asar, which never runs.
+ * Returns whether any file had to change.
+ */
+export async function installFileManager1Service(bridge: string): Promise<boolean> {
+  await fs.chmod(bridge, 0o755).catch(() => undefined)
+  const dir = path.join(os.homedir(), '.local', 'share', 'dbus-1', 'services')
+  await fs.mkdir(dir, { recursive: true }).catch(() => undefined)
+  let changed = false
+  for (const name of FILE_MANAGER1_NAMES) {
+    const file = path.join(dir, `${name}.service`)
+    const content = `[D-BUS SERVICE]\nName=${name}\nExec=${bridge}\n`
+    const current = await fs.readFile(file, 'utf8').catch(() => '')
+    if (current === content) continue
+    stopBridge(/^Exec=(.+)$/m.exec(current)?.[1]?.trim() ?? '')
+    await fs.writeFile(file, content, 'utf8').catch(() => undefined)
+    changed = true
+  }
+  return changed
+}
+
 /** Set max-file-manager as the system default file manager (folder handler). */
 export async function setDefaultFileManager(
   execPath?: string,
@@ -1333,7 +1416,7 @@ Name=مدیر فایل مکس
 Name[en]=Max File Manager
 Comment=File manager (dual pane, tabs, sync)
 Comment[en]=Dual-pane file manager
-Exec=${bin} ${dir} %U
+Exec=${bin} ${dir} --open %U
 Icon=${iconPath}
 Terminal=false
 Categories=System;FileManager;Utility;
@@ -1345,24 +1428,17 @@ StartupWMClass=max-file-manager
     await fs.mkdir(appDir, { recursive: true }).catch(() => {})
     await fs.writeFile(desktopFile, content, 'utf8').catch(() => {})
 
-    // Install org.freedesktop.FileManager1 DBus services so Firefox, Chrome, etc. use max-file-manager
-    const dbusDir = path.join(home, '.local', 'share', 'dbus-1', 'services')
-    const bridgeScript = path.join(dir, 'src', 'main', 'filemanager1-bridge.py')
-    if (await fs.access(bridgeScript).then(() => true, () => false)) {
-      await fs.mkdir(dbusDir, { recursive: true }).catch(() => {})
-      const srvContent = `[D-BUS Service]\nName=org.freedesktop.FileManager1\nExec=${bridgeScript}\n`
-      await fs.writeFile(path.join(dbusDir, 'org.freedesktop.FileManager1.service'), srvContent, 'utf8').catch(() => {})
-      await fs.writeFile(path.join(dbusDir, 'org.kde.dolphin.FileManager1.service'), srvContent, 'utf8').catch(() => {})
+    // Firefox, Chrome, VS Code, Telegram… ask org.freedesktop.FileManager1 for «open containing
+    // folder»; the name points at this build's own bridge, never at another build's copy.
+    const bridgeScript = await fileManager1Bridge(dir, packaged, process.resourcesPath ?? '')
+    if (bridgeScript) {
+      await installFileManager1Service(bridgeScript)
 
       // Mask & stop plasma-dolphin.service if on KDE so it does not intercept FileManager1
       execFile('systemctl', ['--user', 'stop', 'plasma-dolphin.service'], { timeout: 2000 }, () => {})
       execFile('systemctl', ['--user', 'mask', 'plasma-dolphin.service'], { timeout: 2000 }, () => {})
 
-      // Start the bridge in background
-      try {
-        const child = spawn(bridgeScript, [], { detached: true, stdio: 'ignore' })
-        child.unref()
-      } catch {}
+      await startFileManager1Bridge(bridgeScript)
     }
 
     return new Promise((resolve) => {

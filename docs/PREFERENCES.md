@@ -101,7 +101,8 @@
 - [x] **ثبت به‌عنوان فایل‌منیجر پیش‌فرض** (`inode/directory` + `x-scheme-handler/file`) با اسکریپت `scripts/install-integration.sh` — همین مسیر، «Open Containing Folder» فایرفاکس را هم به این اپ می‌آورد
 - [x] **تک‌نمونه**: نسخهٔ دوم با آرگومان مسیر در ۱۵۰۹ms خارج می‌شود و همان پنجره پوشه را باز می‌کند
 - [x] **کلید سراسری داخل اپ** (پیش‌فرض `Super+E`) با گزارش موفقیت/شکست؛ روی X11 تأیید شده، Wayland نیاز به Add Command در KDE دارد
-- [ ] سرویس D-Bus `org.freedesktop.FileManager1` (ShowItems/ShowFolders)، tray/آیکون سینی، «باز کردن با…» با فهرست برنامه‌ها، ترتیب KIO برای درگ داخل دلفین، گرفتن `Win+E` در ویندوز (مال Explorer است)
+- [x] سرویس D-Bus `org.freedesktop.FileManager1` (`ShowItems`/`ShowFolders`) از راه `src/main/filemanager1-bridge.py` — تلگرام، کروم و VS Code هم پوشه را در همین اپ باز می‌کنند
+- [ ] tray/آیکون سینی، «باز کردن با…» با فهرست برنامه‌ها، ترتیب KIO برای درگ داخل دلفین، گرفتن `Win+E` در ویندوز (مال Explorer است)
 
 ## فاز I — پیشرفته و نگهداشت
 

@@ -43,9 +43,27 @@ xdg-mime query default inode/directory   # → max-file-manager.desktop
 
 بررسی دستی: `xdg-open /tmp` باید همین اپ را باز کند.
 
-**باقی‌مانده (در نقشهٔ راه):** پیاده‌سازی سرویس D-Bus `org.freedesktop.FileManager1`
-(`ShowItems`/`ShowFolders`) تا برنامه‌هایی که مستقیم D-Bus را صدا می‌زنند (برخی فایل‌دیالوگ‌های
-GTK، تلگرام دسکتاپ) هم همین اپ را باز کنند و فایلِ مشخص را انتخاب کند.
+### سرویس D-Bus `org.freedesktop.FileManager1`
+
+تلگرام، کروم، VS Code و بقیه مستقیم این نام را روی D-Bus صدا می‌زنند (`ShowItems`/`ShowFolders`).
+`src/main/filemanager1-bridge.py` این نام را برمی‌دارد و برای هر URI همین اپ را با
+`--open <path>` اجرا می‌کند (نه با آرگومان خالی: یک اجرای توسعه‌ای پوشهٔ خودِ برنامه را در
+`argv[1]` دارد و همان، وقتی تک‌نمونه درخواست را به نسخهٔ نصب‌شدهٔ دیگری می‌داد، به‌جای پوشهٔ واقعی
+باز می‌شد).
+
+- مسیر سرویس: `~/.local/share/dbus-1/services/org.freedesktop.FileManager1.service` و
+  `org.kde.dolphin.FileManager1.service` (هر کدام با `Name=` خودش).
+- `Exec=` همیشه یک فایل **قابل اجرا** است: نسخهٔ نصب‌شده از
+  `<resources>/filemanager1-bridge.py` (در `electron-builder.yml` زیر `linux.extraResources`) و
+  نسخهٔ در حال توسعه از `src/main/filemanager1-bridge.py` — هیچ‌وقت مسیری داخل `app.asar`.
+- اگر اپ پیش‌فرضِ باز کردن پوشه باشد، هنگام بالا آمدن همان مسیر درست نوشته می‌شود، بریجِ نسخهٔ
+  دیگری که هنوز روی باس است (`pkill -f <script>`) کنار می‌رود و بریجِ همین build اجرا می‌شود.
+- بریج باید **در حال اجرا** باشد، نه فقط در فایل سرویس ثبت شده: Plasma نام
+  `org.freedesktop.FileManager1` را برای `plasma-dolphin.service` ثبت می‌کند و چون آن یونیت
+  mask شده، درخواستی که بخواهد فعال‌سازی کند با `UnitMasked` رد می‌شود؛ اما یک هندلرِ در حال
+  اجرا مستقیم جواب می‌دهد. اگر بریج نتواند نام را بگیرد (دلفین بازِ unmask‌شده)، خودش خارج می‌شود
+  تا پروسهٔ بی‌صدا نماند.
+
 
 ## کلید Win+E
 

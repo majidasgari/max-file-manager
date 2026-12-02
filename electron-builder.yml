@@ -32,6 +32,11 @@ linux:
     - deb
   category: FileManager
   synopsis: Dual-pane file manager
+  extraResources:
+    # org.freedesktop.FileManager1 bridge («open containing folder» in Firefox, Chrome, Telegram…)
+    # has to live outside app.asar to be executable, and only the Linux desktop asks for that name
+    - from: src/main/filemanager1-bridge.py
+      to: filemanager1-bridge.py
   # Keep the installed .desktop filename in sync with desktopName: Electron uses it as the
   # Wayland app_id, and StartupWMClass must match the real WM_CLASS for the launcher to
   # associate the window (otherwise the app drawer keeps spinning).

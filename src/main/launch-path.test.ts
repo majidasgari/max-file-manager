@@ -28,6 +28,37 @@ test('flags are ignored and the app’s own folder can still be opened explicitl
   assert.equal(targetPath(['electron', '--inspect', APP, APP], APP), APP)
 })
 
+// ── an explicit target (`--open`) ───────────────────────────────────────────────────────────
+// The FileManager1 bridge starts this app from a checkout (`electron <appDir> <target>`) while the
+// instance that actually takes the request can be the *installed* build: its app path is
+// resources/app.asar, so the checkout's directory in argv[1] stopped being recognised as the
+// launcher and every «open containing folder» opened /data/Codes/max-file-manager instead.
+
+test('an explicit target wins over a launcher directory from another build', () => {
+  const folder = abs('/home/max/Downloads')
+  const installed = abs('/home/max/.local/opt/max-file-manager/resources/app.asar')
+  assert.deepEqual(openTarget(['electron', abs('/data/Codes/max-file-manager'), '--open', folder], installed), {
+    kind: 'path',
+    value: folder
+  })
+  // and the app's own folder can still be asked for by name
+  assert.deepEqual(openTarget(['electron', APP, '--open', APP], APP), { kind: 'path', value: APP })
+})
+
+test('`--open` accepts `file://` and the `--open=` spelling', () => {
+  const folder = abs('/home/max/My Folder')
+  assert.equal(targetPath(['mfm', '--open', pathToFileURL(folder).href], APP), folder)
+  assert.equal(targetPath(['mfm', `--open=${folder}`], APP), folder)
+})
+
+test('an explicit target is not invented when `--open` carries nothing', () => {
+  const folder = abs('/home/max/Documents')
+  // no value: the ordinary rules apply, so the launcher directory is still skipped
+  assert.equal(targetPath(['electron', APP, '--open'], APP), null)
+  assert.equal(targetPath(['electron', APP, '--open', '--inspect'], APP), null)
+  assert.equal(targetPath(['mfm', '--open', folder], APP), folder)
+})
+
 // ── shell-namespace targets (Windows) ────────────────────────────────────────────────────────
 // Opening the Control Panel while this app owns the folder verb launched the app with
 // «::{26EE0668-…}» as its only argument; that target belongs to Explorer, not to a pane.
@@ -73,5 +104,11 @@ test('openTarget keeps the two kinds apart', () => {
     kind: 'shell',
     value: CONTROL_PANEL
   })
+  // named outright, a shell target stays a shell target and never becomes a folder path
+  assert.deepEqual(openTarget(['mfm', '--open', CONTROL_PANEL], APP), {
+    kind: 'shell',
+    value: CONTROL_PANEL
+  })
+  assert.equal(targetPath(['mfm', '--open', CONTROL_PANEL], APP), null)
   assert.equal(openTarget(['mfm'], APP), null)
 })
