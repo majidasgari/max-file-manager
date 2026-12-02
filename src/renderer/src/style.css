@@ -33,6 +33,17 @@
   --c-slides: #ea9a5c;
   --c-file: #7c8494;
 
+  /* toolbar glyph colours (Pure's palette, one meaning per hue) */
+  --tb-blue: #6aa8ff;
+  --tb-green: #63c98f;
+  --tb-orange: #e3a44d;
+  --tb-red: #f0736b;
+  --tb-purple: #b18cff;
+  --tb-teal: #4fd1c5;
+  --tb-yellow: #d8b93f;
+  --tb-pink: #ff7a9c;
+  --tb-grey: #9fb0c9;
+
   /* sidebar tone levels (0 = no tint, the header surface; 1 = ultra-mild, 6 = most vivid) */
   --side-base: var(--rail);
   --side-tint: 0.6%;
@@ -118,6 +129,16 @@
   --c-sheet: #1f8a57;
   --c-slides: #b5641d;
   --c-file: #6f7987;
+
+  --tb-blue: #2f6fe0;
+  --tb-green: #1f8a57;
+  --tb-orange: #b5641d;
+  --tb-red: #c2382f;
+  --tb-purple: #7048d6;
+  --tb-teal: #0f8f83;
+  --tb-yellow: #a9721a;
+  --tb-pink: #cf3f63;
+  --tb-grey: #6f7987;
 }
 
 /* ---------- colour themes (Settings → Appearance) ---------- */
@@ -2753,6 +2774,10 @@ input {
 .dialog.wide {
   width: 560px;
 }
+/* the bookmark rename sheet: wide enough for a deep path in its header */
+.dialog.bookmark-name {
+  width: 420px;
+}
 .seg {
   display: flex;
   gap: 2px;
@@ -4203,6 +4228,12 @@ html[data-rounded='0'] .app {
   width: 14px;
   height: 14px;
 }
+/* the coloured glyph wrapper: its inline colour is what the SVG's currentColor picks up */
+.cmd-ic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
 /* icon-only / icon+text / text-only */
 .cmdbar.mode-icon .cmdb span {
   display: none;
@@ -4289,6 +4320,25 @@ html[data-rounded='0'] .app {
 }
 .bmb.star.on {
   color: var(--accent);
+}
+/* the `…` that takes the bookmarks that do not fit; it sits at the inline end of the strip */
+.bmb.more {
+  margin-inline-start: auto;
+  padding: 3px 8px;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--text);
+}
+/* off-screen copy of the strip, only there to measure the buttons */
+.bmbar-probe {
+  position: fixed;
+  top: -200px;
+  left: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  visibility: hidden;
+  pointer-events: none;
 }
 /* the empty hint shrinks away instead of pushing the star around */
 .bm-empty {
@@ -7825,21 +7875,6 @@ button.bd-row:hover {
   font-variant-numeric: tabular-nums;
 }
 
-/* inline bookmark title editor */
-.mark-rename {
-  flex: 1;
-  min-width: 0;
-  height: 20px;
-  padding: 0 5px;
-  color: var(--text);
-  background: var(--panel);
-  border: 1px solid var(--accent);
-  border-radius: 4px;
-  font: inherit;
-  font-size: 11.5px;
-  outline: none;
-}
-
 /* ---------- embedded video player ---------- */
 .preview-body.video {
   padding: 0;
@@ -9715,14 +9750,12 @@ html.vp-cinema body {
 .rb svg {
   width: 21px;
   height: 21px;
-  color: var(--dim);
-  transition: color 0.12s;
 }
 .rb:hover:not(:disabled) {
   background: var(--hover, var(--panel-3));
   border-color: var(--line);
 }
-.rb:hover:not(:disabled) svg { color: var(--accent); }
+.rb:hover:not(:disabled) .cmd-ic { filter: brightness(1.12); }
 .rb:disabled { opacity: 0.4; cursor: default; }
 .rb-label {
   width: 100%;

@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { t } from './i18n.ts'
 import { baseName } from './format.ts'
 import { dragOutPaths, lastDragPaths, pathsOf, releaseDragOut } from './drag.ts'
 import { EntryIcon, StarIcon } from './Icons.tsx'
+import { ContextMenu, type MenuItem } from './ContextMenu'
 
 /**
  * The bookmark bar: the same bookmarks the sidebar lists, as one strip of buttons under the command
@@ -29,6 +30,9 @@ type Props = {
   onDropFolders(paths: string[]): void
 }
 
+/** the `…` button's own width, reserved only when a bookmark really has to be hidden */
+const MORE = 30
+
 export function BookmarkBar({
   marks,
   markNames,
@@ -42,6 +46,10 @@ export function BookmarkBar({
   onDropFolders
 }: Props) {
   const [over, setOver] = useState(false)
+  const bar = useRef<HTMLDivElement>(null)
+  const probe = useRef<HTMLDivElement>(null)
+  const [shown, setShown] = useState(marks.length)
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
 
   /** Same rule as the sidebar: our own rows, a native file list, or an external file manager. */
   const accepts = (dt: DataTransfer): boolean => {
@@ -58,9 +66,110 @@ export function BookmarkBar({
     )
   }
 
+  /** One bookmark's button. Both the bar and its off-screen measuring copy draw it. */
+  const markButton = (m: string, measuring = false) => {
+    const active = activePath === m || activePath.startsWith(m.endsWith('/') ? m : m + '/')
+    return (
+      <button
+        key={(measuring ? 'p:' : '') + m}
+        type="button"
+        className={'bmb' + (active ? ' on' : '')}
+        dir="auto"
+        tabIndex={measuring ? -1 : undefined}
+        title={markNames[m] ? `${markNames[m]} — ${m}` : m}
+        onClick={measuring ? undefined : () => onNav(m)}
+        onContextMenu={
+          measuring
+            ? undefined
+            : (ev) => {
+                ev.preventDefault()
+                ev.stopPropagation()
+                onMenu(m, ev.clientX, ev.clientY)
+              }
+        }
+      >
+        <EntryIcon
+          size={13}
+          iconSet={iconSet}
+          entry={{
+            name: baseName(m),
+            path: m,
+            dir: true,
+            size: 0,
+            mtime: 0,
+            ext: '',
+            color: icons[m]?.color,
+            icon: icons[m]?.icon
+          }}
+        />
+        <span className="bmb-label">{markNames[m] || baseName(m)}</span>
+      </button>
+    )
+  }
+
+  /** Fill the strip bookmark by bookmark; the `…` is only paid for once one has to be hidden. */
+  const fit = () => {
+    const el = bar.current
+    const m = probe.current
+    if (!el || !m) return
+    const cs = getComputedStyle(el)
+    const avail = el.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0)
+    const gap = parseFloat(cs.columnGap) || 4
+    const widths = [...m.children].map((c) => (c as HTMLElement).offsetWidth)
+    if (!widths.length) {
+      setShown(0)
+      return
+    }
+    const total = widths.reduce((a, b) => a + b, 0) + gap * Math.max(0, widths.length - 1)
+    if (total <= avail) {
+      setShown(marks.length)
+      return
+    }
+    // the star always stays; it is the first child of the probe
+    let used = widths[0]
+    let n = 0
+    for (let i = 1; i < widths.length; i++) {
+      if (used + gap + widths[i] > avail - MORE) break
+      used += gap + widths[i]
+      n++
+    }
+    setShown(n)
+  }
+
+  useLayoutEffect(fit)
+  useEffect(() => {
+    const el = bar.current
+    if (!el) return
+    const ro = new ResizeObserver(fit)
+    ro.observe(el)
+    return () => ro.disconnect()
+  })
+
+  const hiddenMenu: MenuItem[] = marks.slice(shown).map((m) => ({
+    id: m,
+    label: markNames[m] || baseName(m),
+    icon: (
+      <EntryIcon
+        size={13}
+        iconSet={iconSet}
+        entry={{
+          name: baseName(m),
+          path: m,
+          dir: true,
+          size: 0,
+          mtime: 0,
+          ext: '',
+          color: icons[m]?.color,
+          icon: icons[m]?.icon
+        }}
+      />
+    )
+  }))
+
   return (
     <div
       className={'bmbar' + (over ? ' drop' : '')}
+      ref={bar}
       onDragEnter={(ev) => {
         if (!accepts(ev.dataTransfer)) return
         ev.preventDefault()
@@ -102,40 +211,41 @@ export function BookmarkBar({
       {marks.length === 0 ? (
         <span className="bm-empty">{t('پوشه‌ای را نشان کن یا روی این نوار رها کن')}</span>
       ) : (
-        marks.map((m) => {
-          const active = activePath === m || activePath.startsWith(m.endsWith('/') ? m : m + '/')
-          return (
+        <>
+          {marks.slice(0, shown).map((m) => markButton(m))}
+          {shown < marks.length && (
             <button
-              key={m}
               type="button"
-              className={'bmb' + (active ? ' on' : '')}
-              dir="auto"
-              title={markNames[m] ? `${markNames[m]} — ${m}` : m}
-              onClick={() => onNav(m)}
-              onContextMenu={(ev) => {
-                ev.preventDefault()
-                ev.stopPropagation()
-                onMenu(m, ev.clientX, ev.clientY)
+              className="bmb more"
+              title={t('بیشتر')}
+              aria-label={t('بیشتر')}
+              onClick={(ev) => {
+                const r = ev.currentTarget.getBoundingClientRect()
+                setMenu({ x: r.left, y: r.bottom + 2 })
               }}
             >
-              <EntryIcon
-                size={13}
-                iconSet={iconSet}
-                entry={{
-                  name: baseName(m),
-                  path: m,
-                  dir: true,
-                  size: 0,
-                  mtime: 0,
-                  ext: '',
-                  color: icons[m]?.color,
-                  icon: icons[m]?.icon
-                }}
-              />
-              <span className="bmb-label">{markNames[m] || baseName(m)}</span>
+              ⋯
             </button>
-          )
-        })
+          )}
+        </>
+      )}
+
+      {/* off-screen copy at the real button width for this language/icon set */}
+      <div className="bmbar-probe" ref={probe} aria-hidden>
+        <button type="button" className="bmb star" tabIndex={-1}>
+          <StarIcon filled={hereBookmarked} size={13} />
+        </button>
+        {marks.map((m) => markButton(m, true))}
+      </div>
+
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          items={hiddenMenu}
+          onPick={(id) => onNav(id)}
+          onClose={() => setMenu(null)}
+        />
       )}
     </div>
   )

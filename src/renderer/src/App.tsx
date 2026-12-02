@@ -59,6 +59,7 @@ import { SymlinkDialog } from './SymlinkDialog'
 import { WindowButtons } from './WindowButtons'
 import { CommandBar } from './CommandBar'
 import { BookmarkBar } from './BookmarkBar'
+import { BookmarkNameDialog } from './BookmarkNameDialog'
 import { isProgramName } from '../../shared/program.ts'
 import { profileUri } from '../../shared/remote-profile.ts'
 import { pairKey } from '../../shared/sync.ts'
@@ -288,7 +289,7 @@ const archiveOpId = (): string =>
 const OP_LABEL: Record<string, string> = {
   copy: 'کپی',
   move: 'انتقال',
-  trash: 'سطل بازیافت',
+  trash: 'به سطل بازیافت',
   delete: 'حذف'
 }
 
@@ -3317,12 +3318,6 @@ export default function App() {
         },
         { id: 'refresh', label: t('نوسازی'), key: 'F3', icon: <RefreshIcon /> },
         { id: 'selectAll', label: t('انتخاب همه'), key: 'Ctrl+A', icon: <GridIcon /> },
-        {
-          id: 'paste',
-          label: t('چسباندن'),
-          key: 'Ctrl+V',
-          icon: <PasteIcon />
-        },
         ...folderOpenWith,
         ...(remoteHere
           ? []
@@ -3330,21 +3325,21 @@ export default function App() {
               { sep: true } as MenuItem,
               { id: 'terminal', label: t('ترمینال اینجا'), key: 'Ctrl+Alt+T', icon: <TerminalIcon /> } as MenuItem,
               { sep: true } as MenuItem,
-              { id: 'flat', label: t('نمای تخت'), icon: <LayersIcon /> } as MenuItem,
               { id: 'dupes', label: t('فایل‌های تکراری'), icon: <GaugeIcon /> } as MenuItem
             ]),
-        // sync understands remote endpoints, so it is offered here even when the folder is remote
-        { id: 'sync', label: t('همگام‌سازی با پنجرهٔ مقابل'), key: 'Ctrl+Shift+Y', icon: <SplitIcon /> } as MenuItem,
         { id: 'size', label: t('اندازهٔ این پوشه'), key: 'F9', icon: <GaugeIcon /> },
         ...(remoteHere
           ? []
           : [
-              { id: 'breakdown', label: t('نمودار محتوای پوشه…'), icon: <PieIcon /> } as MenuItem,
-              { id: 'look', label: t('آیکون این پوشه'), icon: <PaletteIcon /> } as MenuItem
+              { id: 'flat', label: t('نمای تخت'), icon: <LayersIcon /> } as MenuItem,
+              { id: 'breakdown', label: t('نمودار محتوای پوشه…'), icon: <PieIcon /> } as MenuItem
             ]),
         { id: 'columns', label: t('ستون‌ها و اطلاعات…'), icon: <LayersIcon /> },
         // the blank area is the open folder itself: its own sheet, not «nothing selected»
         { id: 'properties', label: t('ویژگی‌های این پوشه…'), key: 'Alt+Enter', icon: <InfoIcon /> },
+        // sync understands remote endpoints, so it is offered here even when the folder is remote
+        { sep: true },
+        { id: 'sync', label: t('همگام‌سازی با پنجرهٔ مقابل'), key: 'Ctrl+Shift+Y', icon: <SplitIcon /> } as MenuItem,
         { sep: true },
         { id: 'tabNew', label: t('تب نو'), icon: <PlusIcon /> }
       ]
@@ -3388,6 +3383,26 @@ export default function App() {
       !!entry && !entry.dir && api.platform !== 'win32' && ((entry.mode ?? 0) & 0o111) !== 0
     // a program is what «send a shortcut to the desktop» is actually for; the rows say so
     const program = !!entry && !entry.dir && isProgramName(entry.name)
+    // a shortcut is something you create, so it lives inside «New», not among the open/run rows
+    const shortcutItem: MenuItem | null = remoteHere
+      ? null
+      : {
+          id: 'shortcut',
+          label: t('ساخت میانبر'),
+          icon: <LinkIcon />,
+          children: [
+            {
+              id: 'shortcutHere',
+              label: program ? t('ساخت میانبر کنار برنامه') : t('در همین پوشه'),
+              icon: <FolderIcon />
+            },
+            {
+              id: 'shortcutDesktop',
+              label: program ? t('ارسال میانبر به میزکار') : t('روی میزکار'),
+              icon: <MonitorIcon />
+            }
+          ]
+        }
 
     // The two direct extract layouts sit at the top level: a right-click on an archive is a
     // request to unpack it, not to open a dialog that asks the same question again.
@@ -3410,6 +3425,8 @@ export default function App() {
         label: entry?.dir || runnable ? t('باز کردن') : t('اجرا کردن'),
         icon: <PlayIcon />
       },
+      // «Open» and «Open with…» are one pair: nothing is allowed between them
+      openWithItem,
       // the exec bit is the permission: run the file as itself, even when it is no script/AppImage
       ...(entry && runnable
         ? [{ id: 'run', label: t('اجرا'), icon: <PlayIcon /> } as MenuItem]
@@ -3422,7 +3439,8 @@ export default function App() {
       ...(entry && !entry.dir && api.platform === 'win32' && /\.lnk$/i.test(entry.name)
         ? [{ id: 'shortcutFolder', label: t('باز کردن پوشهٔ مقصد'), icon: <FolderIcon /> } as MenuItem]
         : []),
-      ...(entry && !entry.dir && (isImage(entry.ext) || opensInEditor(entry))
+      // images open in the standalone window; a text file opens in the editor itself, so it gets no row
+      ...(entry && !entry.dir && isImage(entry.ext)
         ? [
             {
               id: 'openNewWindow',
@@ -3431,7 +3449,6 @@ export default function App() {
             } as MenuItem
           ]
         : []),
-      openWithItem,
       { id: 'preview', label: t('پیش‌نمایش'), icon: <PreviewIcon /> },
       ...(extractQuick.length
         ? ([{ sep: true }, ...extractQuick, { sep: true }] as MenuItem[])
@@ -3449,32 +3466,8 @@ export default function App() {
             } as MenuItem
           ]
         : []),
-      // a shortcut is one hover away rather than buried in «path and system» — and for a program the
-      // two rows say what they make, because «in this folder» reads like a copy of the program itself
-      ...(remoteHere
-        ? []
-        : [
-            {
-              id: 'shortcut',
-              label: t('ساخت میانبر'),
-              icon: <LinkIcon />,
-              children: [
-                {
-                  id: 'shortcutHere',
-                  label: program
-                    ? t('ساخت میانبر کنار برنامه')
-                    : t('در همین پوشه'),
-                  icon: <FolderIcon />
-                },
-                {
-                  id: 'shortcutDesktop',
-                  label: program ? t('ارسال میانبر به میزکار') : t('روی میزکار'),
-                  icon: <MonitorIcon />
-                }
-              ]
-            } as MenuItem
-          ]),
-      { id: 'properties', label: t('ویژگی‌ها…'), key: 'Alt+Enter', icon: <InfoIcon /> },
+      // a shortcut is something you create, so it belongs inside «New»; for a program the two rows
+      // say what they make, because «in this folder» reads like a copy of the program itself
       ...(entry?.dir && !remoteHere
         ? [
             { id: 'terminal', label: t('ترمینال اینجا'), key: 'Ctrl+Alt+T', icon: <TerminalIcon /> } as MenuItem,
@@ -3610,7 +3603,10 @@ export default function App() {
                   label: `اجرای «${name}»`,
                   icon: <PlayIcon />
                 }) as MenuItem
-            )
+            ),
+            { sep: true } as MenuItem,
+            { id: 'exportCsv', label: t('صدور فهرست (CSV)'), icon: <DocIcon /> } as MenuItem,
+            { id: 'exportPdf', label: t('صدور فهرست (PDF)'), icon: <PdfIcon /> } as MenuItem
           ])
     ]
 
@@ -3645,7 +3641,10 @@ export default function App() {
         id: 'newMenu',
         label: t('جدید'),
         icon: <PlusIcon />,
-        children: buildNewMenuItems(true)
+        children: [
+          ...buildNewMenuItems(true),
+          ...(shortcutItem ? ([{ sep: true }, shortcutItem] as MenuItem[]) : [])
+        ]
       },
       {
         id: 'group-operations',
@@ -3671,19 +3670,9 @@ export default function App() {
         icon: <StarIcon />,
         children: detailItems
       },
-      ...(remoteHere
-        ? []
-        : ([
-            {
-              id: 'group-export',
-              label: t('خروجی فهرست'),
-              icon: <DocIcon />,
-              children: [
-                { id: 'exportCsv', label: t('صدور فهرست (CSV)'), icon: <DocIcon /> },
-                { id: 'exportPdf', label: t('صدور فهرست (PDF)'), icon: <PdfIcon /> }
-              ]
-            }
-          ] as MenuItem[]))
+      // the entry's own sheet is the last row
+      { sep: true },
+      { id: 'properties', label: t('ویژگی‌ها…'), key: 'Alt+Enter', icon: <InfoIcon /> }
     ]
   }
 
@@ -3741,7 +3730,8 @@ export default function App() {
 
   /** The extra circle beside the colours opens the folder's colour/icon sheet. */
   const swatchAction = (): { title: string; icon: React.ReactNode; onClick(): void } | undefined => {
-    const dirs = colorTargets().filter((p) => entryOf(active, p)?.dir)
+    // blank space is the open folder itself and has no row in its own listing, so it counts as a dir
+    const dirs = colorTargets().filter((p) => (menu?.path ? entryOf(active, p)?.dir : true))
     if (!dirs.length) return undefined
     return {
       title: t('انتخاب آیکون پوشه'),
@@ -4831,8 +4821,7 @@ export default function App() {
                 })
               }
               markNames={markNames}
-              onRenameMark={renameMark}
-              renameRequest={markRename}
+              onRenameMark={(path) => setMarkRename({ path, tick: Date.now() })}
               onMarkMenu={(path, x, y) => setMarkRowMenu({ path, x, y })}
               markIcons={markIcons}
               iconSet={iconSetFor()}
@@ -5185,8 +5174,7 @@ export default function App() {
                   })
                 }
                 markNames={markNames}
-                onRenameMark={renameMark}
-                renameRequest={markRename}
+                onRenameMark={(path) => setMarkRename({ path, tick: Date.now() })}
                 onMarkMenu={(path, x, y) => setMarkRowMenu({ path, x, y })}
                 markIcons={markIcons}
                 iconSet={iconSetFor()}
@@ -5899,6 +5887,18 @@ export default function App() {
             setNote(`${t('پیوند ساخته شد')}: ${baseName(link)}`)
           }}
           onClose={() => setSymlinkFor(null)}
+        />
+      )}
+
+      {markRename && (
+        <BookmarkNameDialog
+          path={markRename.path}
+          title={markNames[markRename.path] ?? ''}
+          onSave={(title) => {
+            renameMark(markRename.path, title)
+            setMarkRename(null)
+          }}
+          onClose={() => setMarkRename(null)}
         />
       )}
 

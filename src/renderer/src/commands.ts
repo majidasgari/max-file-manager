@@ -70,7 +70,7 @@ export const COMMANDS: CommandDef[] = [
   { id: 'rename', label: 'تغییر نام', key: 'F2', group: 'file' },
   { id: 'batchRename', label: 'تغییر نام گروهی', key: 'Shift+F2', group: 'file', short: 'تغییر نام گروهی' },
   { id: 'mkdir', label: 'پوشهٔ نو', key: 'F7', group: 'file' },
-  { id: 'trash', label: 'به سطل بازیافت', key: 'F8', group: 'file' },
+  { id: 'trash', label: 'سطل بازیافت', key: 'F8', group: 'file' },
   { id: 'hardDelete', label: 'حذف قطعی', key: 'Shift+Delete', group: 'file', short: 'حذف قطعی' },
   { id: 'size', label: 'محاسبهٔ اندازه', key: 'F9', group: 'file', short: 'اندازه' },
   { id: 'sync', label: 'همگام‌سازی با پنجرهٔ مقابل', key: 'Ctrl+Shift+Y', group: 'transfer', short: 'همگام‌سازی' },
