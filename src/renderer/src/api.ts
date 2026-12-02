@@ -295,6 +295,8 @@ export type ArchiveExtractInput = {
   password?: string
   conflict?: ConflictPolicy
   subfolder?: boolean
+  /** let the archive's roots decide: one = unpack here, more = wrapper folder */
+  smart?: boolean
   symlinks?: boolean
   opId?: string
 }
@@ -395,7 +397,7 @@ export type WalkOpts = {
 }
 export type WalkResult = { entries: Entry[]; scanned: number; capped: boolean }
 
-export type JobKind = 'copy' | 'move'
+export type JobKind = 'copy' | 'move' | 'delete'
 export type JobState = 'queued' | 'running' | 'paused' | 'done' | 'cancelled' | 'error'
 export type Job = {
   id: string
@@ -414,6 +416,8 @@ export type Job = {
   overwrites?: number
   /** what this job did when a destination name was taken */
   conflict?: ConflictPolicy
+  /** a delete job's flavour: permanent, or to the OS trash */
+  permanent?: boolean
   current: string
   errors: string[]
 }
@@ -421,7 +425,7 @@ export type Job = {
 /** One line of a job's per-file log. */
 export type JobFile = {
   path: string
-  state: 'copied' | 'skipped' | 'failed'
+  state: 'copied' | 'removed' | 'skipped' | 'failed'
   size?: number
   /** this copy replaced a file that was already there */
   overwrote?: boolean

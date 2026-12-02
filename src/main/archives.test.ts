@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { zipSync } from 'fflate'
-import { createArchive, extract, isArchive, listArchive, verifyArchive } from './archives.ts'
+import { createArchive, extract, isArchive, listArchive, needsWrapperFolder, verifyArchive } from './archives.ts'
 import { archiveStem, openZip, writeZip } from './zip-archive.ts'
 
 const tmp = () => fs.mkdtemp(path.join(os.tmpdir(), 'mfm-arc-'))
@@ -290,6 +290,51 @@ test('subfolder puts everything under one folder named after the archive', async
   const r = await extract({ archive: zip, dest, subfolder: true })
   assert.deepEqual(r.errors, [])
   assert.equal(await fs.readFile(path.join(dest, 'sample', 'a.txt'), 'utf8'), 'alpha')
+})
+
+test('smart extraction wraps only an archive with more than one root item', async () => {
+  const root = await tmp()
+  const mixed = await makeZip(root)
+  const dest = path.join(root, 'out')
+  await fs.mkdir(dest)
+  const wrapped = await extract({ archive: mixed, dest, smart: true })
+  assert.deepEqual(wrapped.errors, [])
+  assert.equal(await fs.readFile(path.join(dest, 'sample', 'a.txt'), 'utf8'), 'alpha')
+
+  const single = path.join(root, 'one.zip')
+  await fs.writeFile(single, zipSync({ 'only/inside.txt': enc('solo') }))
+  const here = path.join(root, 'here')
+  await fs.mkdir(here)
+  const flat = await extract({ archive: single, dest: here, smart: true })
+  assert.deepEqual(flat.errors, [])
+  assert.equal(await fs.readFile(path.join(here, 'only', 'inside.txt'), 'utf8'), 'solo')
+  assert.equal(await fs.access(path.join(here, 'one')).then(() => true, () => false), false)
+})
+
+test('smart extraction of a tar.gz follows the same root rule', async () => {
+  const root = await tmp()
+  const pack = await fixture(root)
+  const made = await createArchive({ dir: root, name: 'pack', sources: [pack], format: 'tar.gz' })
+  assert.ok('path' in made, JSON.stringify(made))
+  if (!('path' in made)) return
+  const dest = path.join(root, 'out')
+  await fs.mkdir(dest)
+  const r = await extract({ archive: made.path, dest, smart: true })
+  assert.deepEqual(r.errors, [])
+  assert.equal(await fs.readFile(path.join(dest, 'pack', 'deep', 'two.txt'), 'utf8'), 'second file')
+  assert.equal(await fs.access(path.join(dest, 'pack', 'pack')).then(() => true, () => false), false)
+})
+
+test('needsWrapperFolder counts only real root items', () => {
+  assert.equal(needsWrapperFolder([]), false)
+  assert.equal(needsWrapperFolder(['photos']), false)
+  assert.equal(needsWrapperFolder(['photos/', 'photos/a.jpg']), false)
+  assert.equal(needsWrapperFolder(['./a.txt']), false)
+  assert.equal(needsWrapperFolder(['a', 'a/b']), false)
+  assert.equal(needsWrapperFolder(['a.txt', 'b.txt']), true)
+  assert.equal(needsWrapperFolder(['a.txt', '.DS_Store']), false)
+  assert.equal(needsWrapperFolder(['__MACOSX', '__MACOSX/x', 'a.txt']), false)
+  assert.equal(needsWrapperFolder(['__MACOSX', 'a.txt', 'b.txt']), true)
 })
 
 test('a zip-slip name is refused and nothing is written outside', async () => {

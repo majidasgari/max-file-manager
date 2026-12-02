@@ -339,6 +339,11 @@ export type ExtractArchiveOpts = {
   conflict?: ConflictPolicy
   /** put everything inside one folder named after the archive */
   subfolder?: boolean
+  /**
+   * Pick the destination shape from the archive itself: one root item already keeps the folder
+   * tidy, so it unpacks straight into `dest`; two or more get a wrapper named after the archive.
+   */
+  smart?: boolean
   preserveTimes?: boolean
   preserveMode?: boolean
   /** recreate symlinks (off by default: a link escaped from the destination is a real hazard) */
@@ -348,6 +353,29 @@ export type ExtractArchiveOpts = {
 }
 
 export type ExtractResult = { done: number; skipped: number; bytes: number; errors: string[] }
+
+/** Noise a mac or Windows tool drops next to the real payload; it never counts as a root item. */
+const JUNK_ROOT = new Set(['__MACOSX', '.DS_Store', 'Thumbs.db', 'desktop.ini'])
+
+/**
+ * «Smart» extraction asks this one question: does the archive already have a single root?
+ *
+ * One file or one folder at the top means unpacking next to the archive leaves a tidy result, so
+ * no wrapper is made. Several roots would litter the folder, and a wrapper named after the archive
+ * keeps them together. Pure, so the rule is testable without touching the disk.
+ */
+export function needsWrapperFolder(names: string[]): boolean {
+  const roots = new Set<string>()
+  for (const raw of names) {
+    const root = String(raw)
+      .split('/')
+      .find((part) => part && part !== '.')
+    if (!root || JUNK_ROOT.has(root)) continue
+    roots.add(root)
+    if (roots.size > 1) return true
+  }
+  return false
+}
 
 type Plan =
   | { kind: 'dir'; name: string; mtime: number; mode: number }
@@ -487,9 +515,10 @@ export async function extract(opts: ExtractArchiveOpts): Promise<ExtractResult> 
     }
 
     const root = path.resolve(opts.dest)
-    const outRoot = opts.subfolder ? path.join(root, archiveStem(opts.archive)) : root
+    const wantsWrapper = opts.smart ? needsWrapperFolder(plan.map((p) => p.name)) : opts.subfolder === true
+    const outRoot = wantsWrapper ? path.join(root, archiveStem(opts.archive)) : root
     await fs.mkdir(outRoot, { recursive: true })
-    if (opts.subfolder) {
+    if (wantsWrapper) {
       const own = await fs.lstat(outRoot)
       if (own.isSymbolicLink()) throw new Error('پوشهٔ مقصد یک پیوند نمادین است')
     }

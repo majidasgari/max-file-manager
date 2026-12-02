@@ -111,6 +111,8 @@ export type Prefs = {
   contentTone: 0 | 1 | 2 | 3
   /** the operations strip is folded into its header row */
   jobsCollapsed: boolean
+  /** progress lives in a Windows-style dialog by default; `strip` keeps the bottom bar */
+  jobsDisplay: 'dialog' | 'strip'
   /** ids of sidebar sections currently collapsed ('places' | 'bookmarks' | 'labels' | 'drives') */
   sidebarCollapsed: string[]
   /** show the removable-devices section in the sidebar */
@@ -354,6 +356,7 @@ export const DEFAULTS: Prefs = {
   sidebarTone: 0,
   contentTone: 0,
   jobsCollapsed: false,
+  jobsDisplay: 'dialog',
   sidebarCollapsed: [],
   sidebarDrives: true,
   sidebarTreeOpen: [],
@@ -692,6 +695,7 @@ export function mergePrefs(
         ? (p.contentTone as 0 | 1 | 2 | 3)
         : 0,
     jobsCollapsed: p.jobsCollapsed === true,
+    jobsDisplay: p.jobsDisplay === 'strip' ? 'strip' : 'dialog',
     sidebarCollapsed:
       Array.isArray(p.sidebarCollapsed)
         ? p.sidebarCollapsed.filter((x): x is string => typeof x === 'string')

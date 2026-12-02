@@ -1633,6 +1633,18 @@ export function Preferences({
           {page === 'transfer' && (
             <>
               {row(
+                t('نمایش پیشرفت عملیات'),
+                t('پنجرهٔ شناور مثل ویندوز (پیش‌فرض)، یا نوار پایین پنجره'),
+                seg(
+                  prefs.jobsDisplay,
+                  [
+                    { v: 'dialog', label: t('پنجره') },
+                    { v: 'strip', label: t('نوار پایین') }
+                  ],
+                  'jobsDisplay'
+                )
+              )}
+              {row(
                 t('وقتی نامی در مقصد هست'),
                 t('برای همهٔ کپی/انتقال‌ها: دکمه‌ها، کلیدها، کشیدن‌و‌رهاکردن و MCP'),
                 <select

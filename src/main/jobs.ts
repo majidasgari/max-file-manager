@@ -1,19 +1,19 @@
 import { createReadStream, createWriteStream, promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { freeName } from './ops.ts'
+import { freeName, removePermanent } from './ops.ts'
 import { conflictOf, type ConflictPolicy } from '../shared/conflict.ts'
 import { isRemotePath, remoteJoin, remoteName, remoteOriginKey } from '../shared/remote-path.ts'
 import type { RemoteControl, RemoteFs } from './remote-core.ts'
 import type { Result } from './types.ts'
 
-export type JobKind = 'copy' | 'move'
+export type JobKind = 'copy' | 'move' | 'delete'
 export type JobState = 'queued' | 'running' | 'paused' | 'done' | 'cancelled' | 'error'
 
 /** One line of a job's file log: what happened to a single path. */
 export type JobFile = {
   path: string
-  state: 'copied' | 'skipped' | 'failed'
+  state: 'copied' | 'removed' | 'skipped' | 'failed'
   size?: number
   /** this copy replaced a file that was already there */
   overwrote?: boolean
@@ -52,6 +52,8 @@ export type Job = {
   overwrites: number
   /** what this job does when the destination name is taken */
   conflict: ConflictPolicy
+  /** a delete job's flavour: permanent (true) or to the OS trash (false) */
+  permanent?: boolean
 }
 
 /** Transfer options the user can set in preferences. */
@@ -66,11 +68,24 @@ export type JobOpts = {
   limitBps?: number
 }
 
+/** What a delete job needs besides its paths. */
+export type RemoveOpts = {
+  /** permanent delete (default); false sends each item to the OS trash in one call */
+  permanent?: boolean
+  /** the trash driver — only the local platform has one */
+  trash?: (p: string) => Promise<void>
+}
+
 type Ctl = { paused: boolean; cancelled: boolean; limitBps?: number }
 type UndoRec = { label: string; pairs: [string, string][]; inverse: 'rename' | 'rmdir' | 'unlink' }
 
 export type Engine = {
   start(kind: JobKind, sources: string[], dest: string, opts?: JobOpts): Job
+  /**
+   * Delete through the same queue as transfers, so the UI gets a percentage and a per-file log.
+   * `result` settles when this job (not the whole queue) is finished.
+   */
+  remove(paths: string[], opts?: RemoveOpts): { job: Job; result: Promise<Result> }
   pause(id: string): void
   resume(id: string): void
   cancel(id: string): void
@@ -369,7 +384,7 @@ export function createEngine(emit: (job: Job) => void, remote?: RemoteFs): Engin
   }
   const record = (job: Job, entry: JobFile): void => {
     const l = logFor(job.id)
-    if (entry.state === 'copied') {
+    if (entry.state === 'copied' || entry.state === 'removed') {
       l.copied.total++
       l.copied.entries.push(entry)
       // prune in one go instead of shifting on every file
@@ -536,6 +551,131 @@ export function createEngine(emit: (job: Job) => void, remote?: RemoteFs): Engin
     return clone(job)
   }
 
+  function remove(
+    paths: string[],
+    opts: RemoveOpts = {}
+  ): { job: Job; result: Promise<Result> } {
+    const permanent = opts.permanent !== false
+    // the same guard every store gets: no relative paths, no empty strings
+    const list = paths.filter((p) => typeof p === 'string' && (isRemotePath(p) || path.isAbsolute(p)))
+    const job: Job = {
+      id: 'j' + ++seq,
+      kind: 'delete',
+      label: list.length === 1 ? baseOf(list[0]) : `${list.length} مورد`,
+      dest: '',
+      state: 'queued',
+      bytes: 0,
+      done: 0,
+      files: 0,
+      filesDone: 0,
+      speed: 0,
+      current: '',
+      errors: [],
+      skipped: 0,
+      overwrites: 0,
+      conflict: 'keep',
+      permanent
+    }
+    const ctl: Ctl = { paused: false, cancelled: false }
+    jobs.set(job.id, job)
+    ctls.set(job.id, ctl)
+    push(job, true)
+
+    let finished = 0
+    let finish!: (r: Result) => void
+    const result = new Promise<Result>((r) => (finish = r))
+
+    chained = chained.then(async () => {
+      if (ctl.cancelled) {
+        job.state = 'cancelled'
+        push(job, true)
+        finish({ done: 0, errors: [] })
+        return
+      }
+      job.state = 'running'
+      push(job, true)
+
+      // a percentage needs a total first; for a trashed folder this walk is also the only
+      // per-file figure the OS call will ever reveal
+      const measured: { bytes: number; files: number }[] = []
+      for (const p of list) {
+        const m = await measureAny(p).catch(() => ({ bytes: 0, files: 0 }))
+        measured.push(m)
+        job.bytes += m.bytes
+        job.files += m.files
+      }
+      push(job, true)
+
+      let lastBytes = 0
+      let lastAt = Date.now()
+      const timer = setInterval(() => {
+        const now = Date.now()
+        job.speed = Math.round((job.done - lastBytes) / Math.max(0.2, (now - lastAt) / 1000))
+        lastBytes = job.done
+        lastAt = now
+        push(job)
+      }, 500)
+
+      try {
+        for (let i = 0; i < list.length; i++) {
+          const p = list[i]
+          if (ctl.cancelled) break
+          job.current = baseOf(p)
+          push(job, true)
+          try {
+            if (isRemotePath(p)) {
+              // a remote store has no recycle bin: this call is permanent whatever the flag says
+              await requireRemote().remove(p)
+            } else if (!permanent) {
+              if (!opts.trash) throw new Error('the trash is not available in this window')
+              await opts.trash(p)
+            } else {
+              await removePermanent(p, {
+                onFile: (file, size) => {
+                  job.filesDone++
+                  record(job, { path: file, state: 'removed', size })
+                  push(job)
+                },
+                onBytes: (n) => {
+                  job.done += n
+                  push(job)
+                },
+                cancelled: () => ctl.cancelled,
+                waitIfPaused: async () => {
+                  while (ctl.paused && !ctl.cancelled) await sleep(100)
+                }
+              })
+              finished++
+              // the per-file lines came from the walk above; the item itself needs no extra line
+              continue
+            }
+            // one opaque OS call: credit the whole measured item at once
+            job.filesDone += measured[i].files
+            job.done += measured[i].bytes
+            record(job, { path: p, state: 'removed', size: measured[i].bytes })
+            finished++
+          } catch (e: any) {
+            if (ctl.cancelled) break
+            const note = String(e?.message ?? e)
+            job.errors.push(`${baseOf(p)}: ${note}`)
+            record(job, { path: p, state: 'failed', note })
+          }
+        }
+        job.state = ctl.cancelled ? 'cancelled' : job.errors.length ? 'error' : 'done'
+        if (job.state === 'done') job.done = job.bytes
+      } catch (e: any) {
+        job.state = 'error'
+        job.errors.push(String(e?.message ?? e))
+      } finally {
+        clearInterval(timer)
+        job.speed = 0
+        push(job, true)
+        finish({ done: finished, errors: [...job.errors] })
+      }
+    })
+    return { job: clone(job), result }
+  }
+
   function setPause(id: string, paused: boolean) {
     const ctl = ctls.get(id)
     const job = jobs.get(id)
@@ -547,6 +687,7 @@ export function createEngine(emit: (job: Job) => void, remote?: RemoteFs): Engin
 
   return {
     start,
+    remove,
     pause: (id) => setPause(id, true),
     resume: (id) => setPause(id, false),
     cancel: (id) => {

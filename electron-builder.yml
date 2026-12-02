@@ -15,6 +15,15 @@ files:
 extraResources:
   - from: build/icon.png
     to: icon.png
+  # standalone gallery/editor/player windows carry a different icon in the taskbar
+  - from: build/icon-gallery.png
+    to: icon-gallery.png
+  - from: build/icon-editor.png
+    to: icon-editor.png
+  - from: build/icon-music.png
+    to: icon-music.png
+  - from: build/icon-video.png
+    to: icon-video.png
 # نام ثابت و بدون فاصله برای فایل‌های ریلیز (ویندوز/مک/لینوکس)
 artifactName: ${name}-${version}-${os}-${arch}.${ext}
 linux:

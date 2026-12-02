@@ -150,7 +150,7 @@ import { resticAvailable } from './sync-versions.ts'
 import { convertImages, type ConvertOpts } from './convert.ts'
 import { exportListing, type ExportRow } from './export.ts'
 import { createEngine, type JobKind, type JobOpts } from './jobs.ts'
-import { createSymlink, freeName, remove } from './ops.ts'
+import { createSymlink, freeName } from './ops.ts'
 import { createShortcuts } from './shortcut.ts'
 import { findDupes, walk, type WalkOpts } from './search.ts'
 import { breakdown, type BreakdownMode } from './breakdown.ts'
@@ -565,30 +565,6 @@ async function clipboardImageAny(dir: string, name: string, data: Uint8Array) {
   }
 }
 
-async function removeAnyPaths(paths: string[], permanent: boolean): Promise<{ done: number; errors: string[] }> {
-  const errors: string[] = []
-  let done = 0
-  const local: string[] = []
-  for (const p of paths) {
-    if (!isRemotePath(p)) {
-      local.push(p)
-      continue
-    }
-    try {
-      await remoteFs.remove(p)
-      done++
-    } catch (e) {
-      errors.push(`${remoteName(p)}: ${e instanceof Error ? e.message : String(e)}`)
-    }
-  }
-  if (local.length) {
-    const r = await remove(local, permanent ? {} : { trash: (p) => shell.trashItem(p) })
-    done += r.done
-    errors.push(...r.errors)
-  }
-  return { done, errors }
-}
-
 /** Serve an existing local file with the byte-range headers Chromium needs for media. */
 async function serveLocalFile(req: Request, p: string): Promise<Response> {
   const st = await fs.stat(p).catch(() => null)
@@ -901,11 +877,25 @@ function windowBounds(): { x: number; y: number; width: number; height: number }
   })
 }
 
-function windowIcon(): string | undefined {
-  const dev = path.join(app.getAppPath(), 'build/icon.png')
+function iconFile(name: string): string | undefined {
+  const dev = path.join(app.getAppPath(), `build/${name}.png`)
   if (existsSync(dev)) return dev
-  const packed = path.join(process.resourcesPath ?? '', 'icon.png')
+  const packed = path.join(process.resourcesPath ?? '', `${name}.png`)
   return existsSync(packed) ? packed : undefined
+}
+
+function windowIcon(): string | undefined {
+  return iconFile('icon')
+}
+
+/**
+ * Standalone windows carry their own icon so a player or editor window is recognisable in the
+ * taskbar next to the manager. Linux (X11 and Wayland through `xdg_toplevel_icon_v1`, verified on
+ * Plasma 6.6) and Windows honour a per-window icon; macOS has one Dock icon per app, so there it
+ * only ever changes the window/title icon. A missing PNG falls back to the app icon.
+ */
+function standaloneIcon(kind: 'gallery' | 'editor' | 'music' | 'video'): string | undefined {
+  return iconFile(`icon-${kind}`) ?? windowIcon()
 }
 
 const portalServer = new PortalServer({
@@ -1245,7 +1235,7 @@ function openStandalone(
       frame: !frameless,
       hasShadow: false,
       backgroundColor: '#16181d',
-      icon: windowIcon(),
+      icon: standaloneIcon(kind),
       autoHideMenuBar: true,
       show: false,
       webPreferences: {
@@ -1487,6 +1477,15 @@ app.whenReady().then(async () => {
   const engine = createEngine((job) => {
     if (win && !win.isDestroyed()) win.webContents.send('job:update', job)
   }, remoteFs)
+  /**
+   * Every delete — UI and MCP — goes through the job queue, so it gets a percentage, a per-file
+   * log and the same pause/cancel controls as a transfer. Remote stores have no recycle bin.
+   */
+  const removePaths = (paths: string[], permanent: boolean) =>
+    engine.remove(paths, {
+      permanent,
+      trash: (p) => shell.trashItem(p)
+    }).result
 
   ipcMain.handle('fs:list', async (_e, dir: string, showHidden: boolean, dims = false) => {
     const l = await listAny(dir, !!showHidden, dims)
@@ -1610,7 +1609,7 @@ app.whenReady().then(async () => {
     isRemotePath(p) || path.isAbsolute(p) ? sizeAny(p) : { bytes: 0, files: 0, capped: true }
   )
   ipcMain.handle('fs:remove', (_e, a: { paths: string[]; permanent: boolean }) =>
-    removeAnyPaths(
+    removePaths(
       (Array.isArray(a?.paths) ? a.paths : []).filter(
         (p) => typeof p === 'string' && (isRemotePath(p) || path.isAbsolute(p))
       ),
@@ -1711,6 +1710,7 @@ app.whenReady().then(async () => {
         password?: string
         conflict?: string
         subfolder?: boolean
+        smart?: boolean
         symlinks?: boolean
         opId?: string
       }
@@ -1728,6 +1728,7 @@ app.whenReady().then(async () => {
           password: typeof a?.password === 'string' ? a.password.slice(0, 1024) : undefined,
           conflict: conflictOf({ conflict: a?.conflict as ConflictPolicy | undefined }),
           subfolder: a?.subfolder === true,
+          smart: a?.smart === true,
           symlinks: a?.symlinks === true,
           signal: controller.signal,
           onProgress: archiveProgress(e.sender, opId)
@@ -2190,10 +2191,10 @@ app.whenReady().then(async () => {
         return engine.start(tool === 'copy' ? 'copy' : 'move', files, dest, opts)
       }
       case 'trash':
-        return removeAnyPaths(anyList(args.paths), false)
+        return removePaths(anyList(args.paths), false)
       case 'delete': {
         if (args.confirm !== true) throw new Error('permanent delete needs confirm:true')
-        return removeAnyPaths(anyList(args.paths), true)
+        return removePaths(anyList(args.paths), true)
       }
       case 'symlink':
         return createSymlink(needAbs(args.target), needAbs(args.link))
@@ -2221,6 +2222,7 @@ app.whenReady().then(async () => {
           password: typeof args.password === 'string' ? args.password : undefined,
           conflict: conflictOf({ conflict: args.conflict as ConflictPolicy | undefined }),
           subfolder: args.subfolder === true,
+          smart: args.smart === true,
           symlinks: args.symlinks === true
         })
       case 'archive_verify':

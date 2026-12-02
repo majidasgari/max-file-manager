@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { setLang } from './i18n.ts'
 import test from 'node:test'
-import {clock, seekTarget, errText, childPathIn, defaultSubtitleTrack, thumbUrl, audioTargets, baseName, cleanMarkNames, crumbs, dirOf, groupEntries, isAbsolutePath, isIgnoredName, isNavigablePath, isRemotePath, fa, fileUri, fmtDate, fmtSize, groupLabel, joinPath, kindOf, matchCustomCommand, mediaUrl, menuTargets, modeString, navIndex, openAction, opensInEditor, orderEntries, parsePlaylist, isPlaylistName, archiveBrowseAllowed, isZipName, normalizePath, permLevel, permMode, planRename, reorderItem, sidewaysMove, sortEntries, terminalDir, toJalali, typeLabel, downloadUrl} from './format.ts'
+import {clock, seekTarget, errText, childPathIn, defaultSubtitleTrack, thumbUrl, audioTargets, baseName, cleanMarkNames, crumbs, dirOf, groupEntries, isAbsolutePath, isIgnoredName, isNavigablePath, isRemotePath, fa, fileUri, fmtDate, fmtSize, groupLabel, joinPath, kindOf, matchCustomCommand, mediaUrl, menuTargets, modeString, navIndex, openAction, opensInEditor, orderEntries, parsePlaylist, isPlaylistName, archiveBrowseAllowed, archiveStemName, isZipName, normalizePath, permLevel, permMode, planRename, reorderItem, sidewaysMove, sortEntries, terminalDir, toJalali, typeLabel, downloadUrl} from './format.ts'
 
 type Entry = {
   name: string
@@ -456,6 +456,11 @@ test('archive browsing is opt-in and the ZIP size cap only affects double-click'
   )
   assert.equal(isZipName('a.ZIP'), true)
   assert.equal(isZipName('a.tar.gz'), false)
+  assert.equal(archiveStemName('a.zip'), 'a')
+  assert.equal(archiveStemName('backup.tar.gz'), 'backup')
+  assert.equal(archiveStemName('x.TGZ'), 'x')
+  assert.equal(archiveStemName('.zip'), 'archive')
+  assert.equal(archiveStemName('plain.txt'), 'plain.txt')
   assert.equal(archiveBrowseAllowed('a.zip', 100 * mb, 100), true)
   assert.equal(archiveBrowseAllowed('a.zip', 100 * mb + 1, 100), false)
   assert.equal(archiveBrowseAllowed('a.tar', 10_000 * mb, 1), true)

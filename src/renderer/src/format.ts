@@ -382,8 +382,15 @@ export const sidewaysMove = (key: 'ArrowLeft' | 'ArrowRight', rtl: boolean): Nav
   key === (rtl ? 'ArrowLeft' : 'ArrowRight') ? 'right' : 'left'
 
 /** Formats the archive reader understands (zip + tar family). */
-export const isArchiveName = (name: string): boolean =>
-  /\.(zip|cbz|tar|tgz|tar\.gz|tar\.bz2|tbz2|tbz|tar\.xz|txz|tar\.zst|tzst)$/i.test(name)
+const ARCHIVE_EXT_RE = /\.(zip|cbz|tar|tgz|tar\.gz|tar\.bz2|tbz2|tbz|tar\.xz|txz|tar\.zst|tzst)$/i
+
+export const isArchiveName = (name: string): boolean => ARCHIVE_EXT_RE.test(name)
+
+/** What «extract into a folder named after the archive» shows: the name minus its format suffix. */
+export const archiveStemName = (name: string): string => {
+  const stem = name.replace(ARCHIVE_EXT_RE, '')
+  return stem && stem !== '.' && stem !== '..' ? stem : 'archive'
+}
 
 export const isZipName = (name: string): boolean => /\.(zip|cbz)$/i.test(name)
 

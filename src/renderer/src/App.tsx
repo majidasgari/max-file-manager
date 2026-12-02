@@ -13,6 +13,8 @@ import { PropertiesDialog } from './PropertiesDialog'
 import { clearDragPaths, dragOutPaths, lastDragPaths, releaseDragOut } from './drag'
 import { dragLog } from './draglog'
 import { JobsBar } from './JobsBar'
+import { ProgressDialog } from './ProgressDialog'
+import { isLiveJob } from './JobCard'
 import { progressFilesLabel, progressPercent } from './cloud-view'
 import { Pane, type FolderView, type PaneState, type SearchQuery, type View } from './Pane'
 import { PreviewPanel } from './PreviewPanel'
@@ -93,6 +95,7 @@ import {
   modeString,
   cleanMarkNames,
   isArchiveName,
+  archiveStemName,
   isAudioFile,
   isIgnoredName,
   isImage,
@@ -276,6 +279,12 @@ const cycleView = (v: View): View => (v === 'list' ? 'grid' : v === 'grid' ? 'co
 
 const tabOf = (s: PaneState) => s.tabs[s.ti]
 
+/** One id per archive run, so progress events for a cancelled or finished run are ignored. */
+const archiveOpId = (): string =>
+  typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+
 const OP_LABEL: Record<string, string> = {
   copy: 'کپی',
   move: 'انتقال',
@@ -329,6 +338,10 @@ export default function App() {
   const [tabIconTick, setTabIconTick] = useState(0)
   const [sizes, setSizes] = useState<Record<string, string>>({})
   const [jobs, setJobs] = useState<Job[]>([])
+  /** dialog mode: the progress window was sent to the background for the run in progress */
+  const [progressMin, setProgressMin] = useState(false)
+  /** dialog mode: the bottom strip is an on-demand panel, never opened by itself */
+  const [jobsStripOpen, setJobsStripOpen] = useState(false)
   const [indexStatus, setIndexStatus] = useState<SearchProgress | null>(null)
   const [prompt, setPrompt] = useState<{
     kind: 'mkdir' | 'rename' | 'createFile'
@@ -911,6 +924,12 @@ export default function App() {
     })
     return off
   }, [])
+
+  // a new run reopens the progress dialog after the previous one was sent to the background
+  useEffect(() => {
+    if (!jobs.length) setJobsStripOpen(false)
+    if (!jobs.some(isLiveJob)) setProgressMin(false)
+  }, [jobs])
 
   // sync events: live progress, one completion note, and jobs saved by MCP before the next reload
   useEffect(
@@ -1711,12 +1730,54 @@ export default function App() {
     })
   }
 
+  /**
+   * Right-click extraction, no dialog: the menu names the layout, so this must not ask again.
+   * `smart` lets the archive roots decide (one root = here, several = a folder named after it);
+   * otherwise a folder is always made.
+   */
+  const extractNow = async (i: number, archive: string, smart: boolean) => {
+    if (!panes || archiveBusy) return
+    // an archive browsed inside the pane has a `zip!inner` pseudo-path, not a file to open
+    if (panes[i].archive) return
+    if (!prefs.archiveEnabled) {
+      setNote(t('موتور آرشیو خاموش است؛ از تنظیمات فعالش کن'))
+      return
+    }
+    if (remoteGuard(archive)) return
+    const dest = tabOf(panes[i])
+    const opId = archiveOpId()
+    archiveOpRef.current = opId
+    setArchiveProgress(null)
+    setArchiveBusy(true)
+    setNote(t('در حال استخراج…'))
+    try {
+      const r = await api.extract({
+        archive,
+        dest,
+        names: [],
+        conflict: prefs.archiveConflict,
+        subfolder: !smart,
+        smart,
+        symlinks: prefs.archiveSymlinks,
+        opId
+      })
+      if (r.errors.length) {
+        setNote(`${t('{n} خطا', { n: fa(r.errors.length) })} — ${r.errors[0]}`)
+      } else {
+        const skipped = r.skipped ? ` · ${t('{n} رد شد', { n: fa(r.skipped) })}` : ''
+        setNote(`${t('استخراج انجام شد')}: ${t('{n} فایل', { n: fa(r.done) })}${skipped}`)
+      }
+    } finally {
+      archiveOpRef.current = null
+      setArchiveBusy(false)
+      setArchiveProgress(null)
+    }
+    await load(i, dest)
+  }
+
   const runArchive = async (opts: ArchiveRunOpts) => {
     if (!archiveJob || !panes) return
-    const opId =
-      typeof crypto !== 'undefined' && 'randomUUID' in crypto
-        ? crypto.randomUUID()
-        : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+    const opId = archiveOpId()
     archiveOpRef.current = opId
     setArchiveProgress(null)
     setArchiveBusy(true)
@@ -2670,6 +2731,10 @@ export default function App() {
       case 'extract':
         openExtract(active, path ?? undefined)
         break
+      case 'extractSmart':
+      case 'extractFolder':
+        if (path) void extractNow(active, path, id === 'extractSmart')
+        break
       case 'quickCut':
       case 'quickCopy': {
         const targets = menuTargets(me.sel, path)
@@ -3324,6 +3389,20 @@ export default function App() {
     // a program is what «send a shortcut to the desktop» is actually for; the rows say so
     const program = !!entry && !entry.dir && isProgramName(entry.name)
 
+    // The two direct extract layouts sit at the top level: a right-click on an archive is a
+    // request to unpack it, not to open a dialog that asks the same question again.
+    const extractQuick: MenuItem[] =
+      prefs.archiveEnabled && !remoteHere && !me.archive && entry && !entry.dir && isArchiveName(entry.name)
+        ? [
+            { id: 'extractSmart', label: t('استخراج هوشمند'), icon: <ArchiveOpenIcon /> },
+            {
+              id: 'extractFolder',
+              label: t('استخراج به پوشهٔ «{name}»', { name: archiveStemName(entry.name) }),
+              icon: <ArchiveOpenIcon />
+            }
+          ]
+        : []
+
     const entryMenu: MenuItem[] = [
       {
         id: 'open',
@@ -3354,6 +3433,9 @@ export default function App() {
         : []),
       openWithItem,
       { id: 'preview', label: t('پیش‌نمایش'), icon: <PreviewIcon /> },
+      ...(extractQuick.length
+        ? ([{ sep: true }, ...extractQuick, { sep: true }] as MenuItem[])
+        : []),
       ...(musicSel.length
         ? [
             {
@@ -4465,6 +4547,15 @@ export default function App() {
     return source.filter((e) => me.sel.includes(e.path)).reduce((n, e) => n + e.size, 0)
   })()
   const running = jobs.filter((j) => j.state === 'running' || j.state === 'paused').length
+  const liveJobs = jobs.filter(isLiveJob)
+  // dialog first (the Windows default); «پس‌زمینه» falls back to the strip for this run only
+  const dialogOn = prefs.jobsDisplay === 'dialog' && liveJobs.length > 0 && !progressMin
+  // in dialog mode the strip is opt-in: nothing pops up at the bottom on its own
+  const syncLive = !!syncProgress && syncProgress.state === 'running'
+  const stripOn =
+    prefs.jobsDisplay === 'strip'
+      ? jobs.length > 0 || syncLive
+      : (jobsStripOpen && jobs.length > 0) || syncLive
   // one cloud run at a time; the footer shows it wherever the user is
   const cloudRun = clouds?.status.find((st) => st.progress) ?? null
   const selEntry =
@@ -5165,33 +5256,51 @@ export default function App() {
         )}
       </div>
 
-      <JobsBar
-        jobs={jobs}
-        inset={prefs.sidebarOpen && prefs.sidebar === 'docked' ? prefs.sidebarWidth + 5 : 0}
-        insetSide={prefs.sidebarSide === 'right' ? 'end' : 'start'}
-        collapsed={prefs.jobsCollapsed}
-        onToggleCollapsed={() => updatePrefs({ jobsCollapsed: !prefs.jobsCollapsed })}
-        sync={syncProgress}
-        syncPaused={syncPaused}
-        onSyncPause={() => {
-          void api.sync.pause()
-          setSyncPaused(true)
-        }}
-        onSyncResume={() => {
-          void api.sync.resume()
-          setSyncPaused(false)
-        }}
-        onSyncCancel={() => {
-          void api.sync.cancel()
-          setSyncPaused(false)
-        }}
-        onPause={(id) => void api.jobs.pause(id)}
-        onResume={(id) => void api.jobs.resume(id)}
-        onCancel={(id) => void api.jobs.cancel(id)}
-        onClear={() => {
-          void api.jobs.clear().then(() => api.jobs.list().then(setJobs))
-        }}
-      />
+      {dialogOn && (
+        <ProgressDialog
+          jobs={liveJobs}
+          stripOpen={jobsStripOpen}
+          onToggleStrip={() => setJobsStripOpen((o) => !o)}
+          onPause={(id) => void api.jobs.pause(id)}
+          onResume={(id) => void api.jobs.resume(id)}
+          onCancel={(id) => void api.jobs.cancel(id)}
+          onMinimize={() => {
+            // explicit "keep going in the background": the strip takes over the progress
+            setProgressMin(true)
+            setJobsStripOpen(true)
+          }}
+        />
+      )}
+
+      {stripOn && (
+        <JobsBar
+          jobs={jobs}
+          inset={prefs.sidebarOpen && prefs.sidebar === 'docked' ? prefs.sidebarWidth + 5 : 0}
+          insetSide={prefs.sidebarSide === 'right' ? 'end' : 'start'}
+          collapsed={prefs.jobsCollapsed}
+          onToggleCollapsed={() => updatePrefs({ jobsCollapsed: !prefs.jobsCollapsed })}
+          sync={syncProgress}
+          syncPaused={syncPaused}
+          onSyncPause={() => {
+            void api.sync.pause()
+            setSyncPaused(true)
+          }}
+          onSyncResume={() => {
+            void api.sync.resume()
+            setSyncPaused(false)
+          }}
+          onSyncCancel={() => {
+            void api.sync.cancel()
+            setSyncPaused(false)
+          }}
+          onPause={(id) => void api.jobs.pause(id)}
+          onResume={(id) => void api.jobs.resume(id)}
+          onCancel={(id) => void api.jobs.cancel(id)}
+          onClear={() => {
+            void api.jobs.clear().then(() => api.jobs.list().then(setJobs))
+          }}
+        />
+      )}
 
       <footer className="status">
         <span>
@@ -5211,6 +5320,18 @@ export default function App() {
               })
             : ''}
         </span>
+        {prefs.jobsDisplay === 'dialog' && jobs.length > 0 && (
+          <button
+            className={'jobs-chipbar' + (jobsStripOpen ? ' on' : '')}
+            title={jobsStripOpen ? t('پنهان کردن نوار عملیات‌ها') : t('نمایش نوار عملیات‌ها')}
+            aria-pressed={jobsStripOpen}
+            onClick={() => setJobsStripOpen((o) => !o)}
+          >
+            <GaugeIcon />
+            {t('عملیات‌ها')}
+            {liveJobs.length > 0 && <span className="n">{fa(liveJobs.length)}</span>}
+          </button>
+        )}
         {selEntry && (
           <span className="selinfo" title={selEntry.path}>
             <span className="selname" dir="auto">

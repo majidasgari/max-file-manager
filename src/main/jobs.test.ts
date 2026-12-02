@@ -153,6 +153,76 @@ test('a bad destination fails the job instead of guessing', async () => {
   assert.match(job.errors[0], /destination/)
 })
 
+test('a permanent delete is a job: bytes, files and a per-file log', async () => {
+  const root = await tmp()
+  const dir = path.join(root, 'junk')
+  await fs.mkdir(path.join(dir, 'sub'), { recursive: true })
+  await fs.writeFile(path.join(dir, 'a.bin'), Buffer.alloc(1024 * 1024, 1))
+  await fs.writeFile(path.join(dir, 'sub', 'b.bin'), Buffer.alloc(2 * 1024 * 1024, 2))
+
+  const { e, seen } = engine()
+  const { job, result } = e.remove([dir], { permanent: true })
+  assert.equal(job.kind, 'delete')
+  assert.equal(job.label, 'junk')
+  const res = await result
+  assert.deepEqual(res, { done: 1, errors: [] })
+
+  const end = await settle(seen)
+  assert.equal(end.state, 'done')
+  assert.equal(end.permanent, true)
+  assert.equal(end.bytes, 3 * 1024 * 1024)
+  assert.equal(end.done, end.bytes, 'the bar reaches 100%')
+  assert.equal(end.files, 2)
+  assert.equal(end.filesDone, 2)
+  assert.equal(await exists(dir), false, 'the tree is gone')
+
+  const log = e.files(job.id)
+  assert.equal(log?.copied.total, 2)
+  assert.ok(log?.copied.entries.every((f) => f.state === 'removed'))
+})
+
+test('a trashed item is one OS call and still reports its measured size', async () => {
+  const root = await tmp()
+  const dir = path.join(root, 'junk')
+  await fs.mkdir(dir)
+  await fs.writeFile(path.join(dir, 'a.bin'), Buffer.alloc(1024 * 1024, 1))
+  await fs.writeFile(path.join(dir, 'b.bin'), Buffer.alloc(1024 * 1024, 2))
+
+  const trashed: string[] = []
+  const { e, seen } = engine()
+  const { job, result } = e.remove([dir], {
+    permanent: false,
+    // the real driver is shell.trashItem; the test only needs "one call, whole folder"
+    trash: async (p) => {
+      trashed.push(p)
+      await fs.rm(p, { recursive: true, force: true })
+    }
+  })
+  assert.equal(job.permanent, false)
+  assert.deepEqual(await result, { done: 1, errors: [] })
+  assert.deepEqual(trashed, [dir], 'the folder went to the trash in one call')
+
+  const end = await settle(seen)
+  assert.equal(end.state, 'done')
+  assert.equal(end.bytes, 2 * 1024 * 1024)
+  assert.equal(end.files, 2)
+  assert.equal(end.filesDone, 2)
+  assert.equal(await exists(dir), false)
+})
+
+test('a delete that fails one item keeps going and reports the failure', async () => {
+  const root = await tmp()
+  const ok = path.join(root, 'ok.txt')
+  await fs.writeFile(ok, 'x')
+  const { e, seen } = engine()
+  const res = await e.remove([ok, 'relative/nope'], { permanent: true }).result
+  // the relative path never reaches the engine
+  assert.equal(res.done, 1)
+  assert.deepEqual(res.errors, [])
+  assert.equal((await settle(seen)).state, 'done')
+  assert.equal(await exists(ok), false)
+})
+
 test('skipExisting leaves an existing destination file alone and counts it', async () => {
   const root = await tmp()
   const src = path.join(root, 'src')

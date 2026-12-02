@@ -39,6 +39,43 @@ export async function remove(
   return { done, errors }
 }
 
+/** Live callbacks for a delete that the operations strip can draw. */
+export type RemoveHooks = {
+  onFile?: (p: string, size: number) => void
+  onBytes?: (n: number) => void
+  cancelled?: () => boolean
+  waitIfPaused?: () => Promise<void>
+}
+
+/**
+ * Deletes exactly one path for good. Local folders are walked by hand so a big delete reports
+ * every file; `fs.rm -r` is one opaque call that leaves the bar frozen at zero. A trashed item is
+ * handed to the OS whole (jobs.ts does that), so this is the permanent path only.
+ */
+export async function removePermanent(p: string, hook: RemoveHooks = {}): Promise<void> {
+  if (!path.isAbsolute(p)) throw new Error('not an absolute path')
+  // walking a filesystem root by hand would delete the whole disk file by file; fs.rm refuses too
+  const abs = path.resolve(p)
+  if (abs === path.parse(abs).root) throw new Error('refusing to delete a filesystem root')
+  if (hook.cancelled?.()) throw new Error('cancelled')
+  await hook.waitIfPaused?.()
+  const st = await fs.lstat(p).catch(() => null)
+  if (!st) return
+  if (st.isDirectory()) {
+    for (const name of await fs.readdir(p)) await removePermanent(path.join(p, name), hook)
+    if (hook.cancelled?.()) throw new Error('cancelled')
+    await fs.rmdir(p).catch((e: any) => {
+      if (e?.code !== 'ENOENT') throw e
+    })
+    return
+  }
+  await fs.unlink(p).catch((e: any) => {
+    if (e?.code !== 'ENOENT') throw e
+  })
+  hook.onFile?.(p, st.size)
+  hook.onBytes?.(st.size)
+}
+
 export type LinkResult = { ok: true; path: string } | { ok: false; error: string }
 
 /** Windows needs `junction` for folders (no admin); files need Developer Mode for `file`. */
