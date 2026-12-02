@@ -1155,6 +1155,7 @@ const EN: Record<string, string> = {
   'رونوشت': 'Copy',
   'روی X11 کار می‌کند؛ روی Wayland باید همان کلید را در تنظیمات KDE به «Add Command» بدهی (راهنما در docs/INTEGRATION.md)': 'Works on X11; on Wayland bind the same key with “Add Command” in the KDE settings (see docs/INTEGRATION.md)',
   'زیرنویس': 'Caption',
+  'زیرنویس خوانده نشد — {error}': 'The subtitle could not be read — {error}',
   'ساخت PDF از این فایل': 'Build a PDF from this file',
   'سال': 'Year',
   'ستاره': 'Star',

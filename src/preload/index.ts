@@ -288,6 +288,7 @@ contextBridge.exposeInMainWorld('api', {
     cancel: (id: string) => ipcRenderer.invoke('player:cancel', id),
     saveFrame: (path: string, at: number) => ipcRenderer.invoke('player:saveFrame', path, at),
     capabilities: () => ipcRenderer.invoke('player:capabilities'),
+    subtitle: (path: string, stream: number) => ipcRenderer.invoke('player:subtitle', path, stream),
     onEvent: (cb: (msg: unknown) => void) => {
       playerListener = cb
       for (const m of playerQueue.splice(0)) cb(m)

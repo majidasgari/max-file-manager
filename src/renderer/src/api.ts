@@ -499,7 +499,14 @@ export type Preview = {
   archive?: ArchivePreview
 }
 export type PlayerChapter = { start: number; end: number; title: string }
-export type PlayerSubtitle = { label: string; lang: string; vtt: string }
+export type PlayerSubtitle = {
+  label: string
+  lang: string
+  /** ready WebVTT, or absent for an embedded stream that is fetched when selected */
+  vtt?: string
+  /** ffprobe stream index of an embedded track */
+  stream?: number
+}
 export type PlayerSource = {
   /** absolute file on disk; the renderer turns it into an mfm:// URL */
   path: string
@@ -901,6 +908,8 @@ export type Api = {
     open(path: string): Promise<PlayerOpen>
     cancel(id: string): Promise<boolean>
     saveFrame(path: string, at: number): Promise<{ path: string } | { error: string }>
+    /** cues of one embedded subtitle stream, extracted by FFmpeg when the track is picked */
+    subtitle(path: string, stream: number): Promise<{ vtt: string } | { error: string }>
     capabilities(): Promise<PlayerCapabilities>
     onEvent(cb: (e: PlayerEvent) => void): () => void
     onWindowClosed(cb: (kind: 'music' | 'video') => void): () => void

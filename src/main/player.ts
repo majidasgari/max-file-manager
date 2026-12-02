@@ -5,6 +5,8 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import {
   choosePlayback,
+  decodeSubtitleText,
+  embeddedSubtitleTracks,
   ffmpegArgs,
   isVideoFile,
   parseFfmpegProgress,
@@ -16,12 +18,19 @@ import {
   type MediaChapter,
   type MediaProbe
 } from './player-core.ts'
-import { encoderSupport, ffmpegCapabilities, findBinary, probeMedia, videoFrame } from './ffmpeg.ts'
+import { encoderSupport, ffmpegCapabilities, findBinary, probeMedia, subtitleToVtt, videoFrame } from './ffmpeg.ts'
 import { freeName } from './ops.ts'
 
 export type PlayerMode = 'direct' | 'remux' | 'transcode'
 export type PlayerChapter = { start: number; end: number; title: string }
-export type PlayerSubtitle = { label: string; lang: string; vtt: string }
+export type PlayerSubtitle = {
+  label: string
+  lang: string
+  /** ready-to-play WebVTT; absent for an embedded stream that is extracted when selected */
+  vtt?: string
+  /** ffprobe stream index, only for a track embedded in the container */
+  stream?: number
+}
 export type PlayerSource = {
   /** absolute file on disk; the renderer turns it into an mfm:// URL */
   path: string
@@ -69,6 +78,7 @@ type Job = {
   width: number
   height: number
   chapters: PlayerChapter[]
+  subtitles: PlayerSubtitle[]
   stderr: string
   cancelled: boolean
   done: boolean
@@ -136,20 +146,69 @@ function broadcast(event: PlayerEvent, owner: WebContents): void {
   if (!owner.isDestroyed()) owner.send('player:event', event)
 }
 
-async function readSubtitles(file: string): Promise<PlayerSubtitle[]> {
+const MAX_SUBTITLE_BYTES = 4 * 1024 * 1024
+
+/** Embedded track text is extracted on demand; remember the last few so re-picking is instant. */
+const subtitleCache = new Map<string, string>()
+const MAX_SUBTITLE_CACHE = 12
+
+function clipVtt(vtt: string): string {
+  if (vtt.length <= MAX_SUBTITLE_BYTES) return vtt
+  const cut = vtt.lastIndexOf('\n\n', MAX_SUBTITLE_BYTES)
+  return cut > 0 ? vtt.slice(0, cut) : vtt.slice(0, MAX_SUBTITLE_BYTES)
+}
+
+/**
+ * Every subtitle this video can show: the container's own text streams (lazy — their cues are
+ * extracted when the user picks them) followed by sibling `.srt`/`.vtt`/`.ass`/`.ssa` files.
+ */
+async function readSubtitles(file: string, embedded: PlayerSubtitle[] = []): Promise<PlayerSubtitle[]> {
   const dir = path.dirname(file)
   const names = await fs.readdir(dir).catch(() => [] as string[])
   const out: PlayerSubtitle[] = []
-  for (const candidate of subtitleCandidates(file, names)) {
+  for (const candidate of subtitleCandidates(file, names).slice(0, 12)) {
     const buf = await fs.readFile(candidate.file).catch(() => null)
-    if (!buf || buf.length > 4 * 1024 * 1024) continue
-    const raw = buf.toString('utf8')
-    const vtt = candidate.file.toLowerCase().endsWith('.srt') ? srtToVtt(raw) : raw.replace(/^\uFEFF/, '')
+    if (!buf || buf.length > MAX_SUBTITLE_BYTES) continue
+    const lower = candidate.file.toLowerCase()
+    let vtt: string
+    if (lower.endsWith('.srt')) vtt = srtToVtt(decodeSubtitleText(buf))
+    else if (lower.endsWith('.vtt')) vtt = decodeSubtitleText(buf)
+    else vtt = await subtitleToVtt(candidate.file)
     if (!/^WEBVTT\b/.test(vtt.trim())) continue
-    out.push({ label: candidate.label, lang: candidate.lang, vtt: vttAboveControls(vtt) })
+    out.push({ label: candidate.label, lang: candidate.lang, vtt: vttAboveControls(clipVtt(vtt)) })
   }
-  return out
+  return [...embedded, ...out]
 }
+
+/**
+ * Cues of one embedded subtitle stream, as WebVTT. Called from the renderer when a track is
+ * selected, so opening a film never waits for FFmpeg to walk the whole container.
+ */
+export async function readPlayerSubtitle(file: string, stream: number): Promise<{ vtt: string } | { error: string }> {
+  if (!path.isAbsolute(file) || !isVideoFile(file)) return { error: 'invalid video path' }
+  if (!Number.isInteger(stream) || stream < 0 || stream > 512) return { error: 'invalid subtitle stream' }
+  if (!findBinary('ffmpeg')) return { error: 'FFmpeg was not found' }
+  const st = await fs.stat(file).catch(() => null)
+  if (!st?.isFile()) return { error: 'the file is missing' }
+  const key = `${file}|${Math.round(st.mtimeMs)}|${st.size}|${String(stream)}`
+  const cached = subtitleCache.get(key)
+  if (cached) {
+    subtitleCache.delete(key)
+    subtitleCache.set(key, cached)
+    return { vtt: cached }
+  }
+  const vtt = await subtitleToVtt(file, stream)
+  if (!vtt) return { error: 'this subtitle track could not be read' }
+  const ready = vttAboveControls(clipVtt(vtt))
+  subtitleCache.set(key, ready)
+  while (subtitleCache.size > MAX_SUBTITLE_CACHE) {
+    const oldest = subtitleCache.keys().next().value
+    if (typeof oldest !== 'string') break
+    subtitleCache.delete(oldest)
+  }
+  return { vtt: ready }
+}
+
 
 function chaptersOf(probe: MediaProbe): PlayerChapter[] {
   return probe.chapters.map((c) => ({ start: c.start, end: c.end, title: c.title }))
@@ -167,7 +226,7 @@ async function sourceFor(
     width: probe?.video?.width ?? 0,
     height: probe?.video?.height ?? 0,
     chapters: probe ? chaptersOf(probe) : [],
-    subtitles: await readSubtitles(file)
+    subtitles: await readSubtitles(file, probe ? embeddedSubtitleTracks(probe.subtitles) : [])
   }
 }
 
@@ -239,7 +298,7 @@ async function completeJob(job: Job): Promise<void> {
     width: job.width,
     height: job.height,
     chapters: job.chapters,
-    subtitles: await readSubtitles(job.sourcePath).catch(() => [] as PlayerSubtitle[])
+    subtitles: await readSubtitles(job.sourcePath, job.subtitles).catch(() => [] as PlayerSubtitle[])
   }
   job.done = true
   jobs.delete(job.id)
@@ -274,6 +333,7 @@ function startJob(
     width: probe.video?.width ?? 0,
     height: probe.video?.height ?? 0,
     chapters: chaptersOf(probe),
+    subtitles: embeddedSubtitleTracks(probe.subtitles),
     stderr: '',
     cancelled: false,
     done: false

@@ -219,6 +219,24 @@ export async function ffmpegCapabilities(): Promise<{
 }
 
 /**
+ * One subtitle stream as WebVTT text, or `''` when FFmpeg is missing or the stream is not text.
+ * `stream` is an ffprobe index into the file; omitting it converts the file itself (an external
+ * `.ass`/`.ssa` next to the video).
+ */
+export async function subtitleToVtt(file: string, stream?: number): Promise<string> {
+  const exe = findBinary('ffmpeg')
+  if (!exe || !path.isAbsolute(file)) return ''
+  const args = ['-hide_banner', '-nostdin', '-loglevel', 'error', '-i', file]
+  if (typeof stream === 'number' && Number.isInteger(stream) && stream >= 0) {
+    args.push('-map', `0:${String(stream)}`)
+  }
+  args.push('-f', 'webvtt', '-')
+  const r = await run(exe, args, 45_000, 8 * 1024 * 1024)
+  const out = r.stdout.replace(/^\uFEFF/, '')
+  return r.code === 0 && /^WEBVTT\b/.test(out.trim()) ? out : ''
+}
+
+/**
  * One representative frame as PNG. `-ss` before `-i` seeks cheaply; short clips get a second
  * attempt at the very beginning because 10% of a 0.3-second clip can land past the end.
  */

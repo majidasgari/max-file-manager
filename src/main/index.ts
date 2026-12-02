@@ -49,6 +49,7 @@ import {
   ffmpegCapabilities,
   initPlayer,
   openPlayerFile,
+  readPlayerSubtitle,
   saveVideoFrame,
   stopPlayerJobs
 } from './player.ts'
@@ -2869,6 +2870,14 @@ app.whenReady().then(async () => {
     isRemotePath(p) ? { error: 'saving a frame of a remote video is not supported' } : path.isAbsolute(p) ? saveVideoFrame(p, Number(at)) : { error: 'invalid path' }
   )
   ipcMain.handle('player:capabilities', () => ffmpegCapabilities())
+  ipcMain.handle('player:subtitle', async (_e, p: string, stream: number) => {
+    try {
+      const local = isRemotePath(p) ? await localCopyOf(p, await remoteVersionOf(p)) : p
+      return await readPlayerSubtitle(local, Number(stream))
+    } catch (e2) {
+      return { error: e2 instanceof Error ? e2.message : String(e2) }
+    }
+  })
   ipcMain.handle('fs:hash', (_e, paths: string[], algo: string) => hashAny(paths, algo))
   ipcMain.handle('meta:get', (_e, dir: string) => (path.isAbsolute(dir) ? readMeta(dir) : null))
   ipcMain.handle('meta:setFormat', (_e, a: { dir: string; format: FolderFormat }) =>

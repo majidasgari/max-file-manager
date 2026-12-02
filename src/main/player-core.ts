@@ -352,15 +352,62 @@ export function thumbnailSeek(duration: number): number {
 
 export type SubtitleCandidate = { file: string; label: string; lang: string }
 
-/** Sibling `.srt`/`.vtt` files: `movie.srt`, `movie.fa.srt`, `movie.en.vtt` … */
+/** One selectable subtitle track, before its cues are read. */
+export type SubtitleTrack = { label: string; lang: string; stream?: number }
+
+/** Subtitle codecs FFmpeg can turn into WebVTT; bitmap tracks (PGS, VobSub) cannot. */
+export const TEXT_SUBTITLE_CODECS = new Set([
+  'subrip',
+  'srt',
+  'ass',
+  'ssa',
+  'webvtt',
+  'mov_text',
+  'text',
+  'subviewer',
+  'subviewer1',
+  'microdvd',
+  'mpl2',
+  'vplayer',
+  'jacosub',
+  'sami',
+  'realtext',
+  'stl',
+  'pjs'
+])
+
+/**
+ * Embedded text tracks of a container, named the way a player shows them: the stream title
+ * first, then the language code, then a plain CC number. Duplicates get a counter so two
+ * «Persian» streams stay distinguishable in the picker.
+ */
+export function embeddedSubtitleTracks(subtitles: MediaStream[]): SubtitleTrack[] {
+  const seen = new Map<string, number>()
+  const out: SubtitleTrack[] = []
+  for (const s of subtitles) {
+    if (!TEXT_SUBTITLE_CODECS.has(s.codec)) continue
+    const base = s.title.trim() || s.language.trim().toUpperCase() || 'CC'
+    const n = (seen.get(base) ?? 0) + 1
+    seen.set(base, n)
+    out.push({
+      label: n === 1 ? base : `${base} ${n}`,
+      lang: s.language.trim(),
+      stream: s.index
+    })
+  }
+  return out
+}
+
+/** Sibling `.srt`/`.vtt`/`.ass`/`.ssa` files: `movie.srt`, `movie.fa.srt`, `movie.en.vtt` … */
 export function subtitleCandidates(video: string, siblings: string[]): SubtitleCandidate[] {
   const dir = path.dirname(video)
   const stem = path.basename(video, path.extname(video)).toLowerCase()
   const out: SubtitleCandidate[] = []
+  const allowed = new Set(['.srt', '.vtt', '.ass', '.ssa'])
   for (const name of siblings) {
     const lower = name.toLowerCase()
     const ext = path.extname(lower)
-    if (ext !== '.srt' && ext !== '.vtt') continue
+    if (!allowed.has(ext)) continue
     const base = lower.slice(0, -ext.length)
     if (base !== stem && !base.startsWith(stem + '.')) continue
     const suffix = base === stem ? '' : base.slice(stem.length + 1)
@@ -397,4 +444,79 @@ export function vttAboveControls(input: string): string {
     .split('\n')
     .map((line) => (line.includes('-->') && !/\bline:/.test(line) ? `${line.trimEnd()} line:-3` : line))
     .join('\n')
+}
+
+const ARABIC_RANGES: [number, number][] = [
+  [0x0600, 0x06ff],
+  [0x0750, 0x077f],
+  [0x08a0, 0x08ff],
+  [0xfb50, 0xfdff],
+  [0xfe70, 0xfeff]
+]
+const LATIN_RANGES: [number, number][] = [
+  [0x00c0, 0x024f],
+  [0x1e00, 0x1eff]
+]
+
+const utf8Strict = new TextDecoder('utf-8', { fatal: true })
+
+function decodeAs(label: string, bytes: Uint8Array): string | null {
+  try {
+    return new TextDecoder(label).decode(bytes)
+  } catch {
+    return null
+  }
+}
+
+/** How much of the non-ASCII text lands inside one script; 0 means «this guess produced noise». */
+function scriptScore(text: string, ranges: [number, number][]): number {
+  let hits = 0
+  let letters = 0
+  for (const ch of text) {
+    const cp = ch.codePointAt(0) ?? 0
+    if (cp < 0x80) {
+      if (/[A-Za-z]/.test(ch)) letters++
+      continue
+    }
+    letters++
+    if (ranges.some(([lo, hi]) => cp >= lo && cp <= hi)) hits++
+  }
+  return letters ? hits / letters : 0
+}
+
+/**
+ * Text of an external subtitle file. SubRip files in the wild are not always UTF-8: Windows
+ * tools write UTF-16 (with a BOM) or a legacy single-byte codepage. A byte that is not valid
+ * UTF-8 is scored against the three codepages this app ships support for instead of turning a
+ * Persian file into question marks.
+ */
+export function decodeSubtitleText(bytes: Uint8Array): string {
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    return (decodeAs('utf-16le', bytes.subarray(2)) ?? '').replace(/^\uFEFF/, '')
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    return (decodeAs('utf-16be', bytes.subarray(2)) ?? '').replace(/^\uFEFF/, '')
+  }
+  try {
+    return utf8Strict.decode(bytes).replace(/^\uFEFF/, '')
+  } catch {
+    // not UTF-8 — fall through to the legacy guesses
+  }
+  const candidates = [
+    { label: 'windows-1256', ranges: ARABIC_RANGES },
+    { label: 'windows-1252', ranges: LATIN_RANGES }
+  ]
+  let best = ''
+  let bestScore = 0
+  for (const candidate of candidates) {
+    const text = decodeAs(candidate.label, bytes)
+    if (!text) continue
+    const score = scriptScore(text, candidate.ranges)
+    if (score > bestScore) {
+      best = text
+      bestScore = score
+    }
+  }
+  // no script stood out: the Western codepage is the safest default for Latin text
+  return best || decodeAs('windows-1252', bytes) || new TextDecoder('utf-8').decode(bytes)
 }
