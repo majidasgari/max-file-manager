@@ -1,6 +1,7 @@
 import { t } from './i18n.ts'
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
-import { baseName } from './format'
+import { api } from './api'
+import { baseName, fa } from './format'
 import { saveOffice, type OfficeDocHandle, type OfficeDocProps } from './office-shared'
 
 const ZETA_BASE =
@@ -10,20 +11,39 @@ const ZETA_BASE =
 const ZETA_ORIGIN = new URL(ZETA_BASE).origin
 const ZETA_HOST_URL = `${ZETA_BASE}/odf-host.html`
 
+type ZetaState = {
+  installed: boolean
+  downloading: boolean
+  progress: number
+  total: number
+  error: string
+}
+
 /**
  * The ODF viewer/editor (.odt, .ods, .odp) powered by ZetaOffice (LibreOffice WASM + zetajs).
- * Runs inside an isolated mfm-zeta:// iframe so Emscripten pthreads (SharedArrayBuffer) work
- * completely offline without touching the network.
+ * Runs inside an isolated iframe so Emscripten pthreads (SharedArrayBuffer) work completely
+ * offline once the runtime has been downloaded into userData.
  */
 export default forwardRef<OfficeDocHandle, OfficeDocProps>(function OfficeOdf(
   { path, bytes, readOnly, onDirty, onSaveDone },
   ref
 ) {
   const frameRef = useRef<HTMLIFrameElement>(null)
+  const [zeta, setZeta] = useState<ZetaState | null>(null)
   const [ready, setReady] = useState(false)
   const [loaded, setLoaded] = useState(false)
   const [err, setErr] = useState('')
   const pendingSave = useRef<{ resolve: (ok: boolean) => void } | null>(null)
+
+  useEffect(() => {
+    let live = true
+    void api.office.zetaStatus().then((s) => live && setZeta(s))
+    const off = api.office.onZetaStatus((s) => live && setZeta(s))
+    return () => {
+      live = false
+      off()
+    }
+  }, [])
 
   useEffect(() => {
     const onMessage = (ev: MessageEvent): void => {
@@ -113,6 +133,27 @@ export default forwardRef<OfficeDocHandle, OfficeDocProps>(function OfficeOdf(
     }),
     [loaded, readOnly, onSaveDone]
   )
+
+  if (!zeta) {
+    return <div className="preview-empty">{t('در حال خواندن…')}</div>
+  }
+
+  if (!zeta.installed) {
+    const pct = zeta.total > 0 ? Math.min(100, Math.round((zeta.progress / zeta.total) * 100)) : 0
+    return (
+      <div className="preview-empty" style={{ flexDirection: 'column', gap: 10 }}>
+        <div>{t('موتور آفلاین ODF (ZetaOffice) هنوز دریافت نشده است')}</div>
+        {zeta.downloading ? (
+          <div>{t('در حال دریافت… {n}٪', { n: fa(pct) })}</div>
+        ) : (
+          <button type="button" className="btn primary" onClick={() => void api.office.zetaInstall()}>
+            {t('دریافت و نصب موتور ODF (~۵۲ مگابایت)')}
+          </button>
+        )}
+        {zeta.error && <div className="err">{zeta.error}</div>}
+      </div>
+    )
+  }
 
   return (
     <div className="office-fill" style={{ position: 'relative', width: '100%', height: '100%' }}>

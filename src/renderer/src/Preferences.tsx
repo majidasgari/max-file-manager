@@ -219,6 +219,25 @@ export function Preferences({
     }
   }
 
+  const [zetaStatus, setZetaStatus] = useState<{
+    installed: boolean
+    downloading: boolean
+    progress: number
+    total: number
+    error: string
+  } | null>(null)
+
+  useEffect(() => {
+    if (page !== 'media') return
+    let live = true
+    void api.office.zetaStatus().then((s) => live && setZetaStatus(s))
+    const off = api.office.onZetaStatus((s) => live && setZetaStatus(s))
+    return () => {
+      live = false
+      off()
+    }
+  }, [page])
+
   // the index page shows the live run, so «is it indexing?» is answerable without guessing
   useEffect(() => {
     if (page !== 'search') return
@@ -1570,11 +1589,66 @@ export function Preferences({
                 t('کلیک روی PDF پنجرهٔ ویرایشگر را با هایلایت، یادداشت و امضا باز می‌کند؛ «ذخیره» روی همان فایل می‌نویسد'),
                 check(prefs.pdfEditor, 'pdfEditor')
               )}
-              <div className="pref-group">{t('آفیس (Word، PowerPoint، Excel، ODF)')}</div>
+              <div className="pref-group">{t('آفیس (Word، PowerPoint، Excel)')}</div>
               {row(
                 t('نمایشگر/ویرایشگر آفیس'),
-                t('پیش‌نمایش و دوبار کلیک docx/pptx/xlsx و odt/ods/odp از همین ماژول می‌آید؛ ویرایشگر در پنجرهٔ خودش باز می‌شود و «ذخیره» روی همان فایل می‌نویسد'),
+                t('پیش‌نمایش و دوبار کلیک docx/pptx/xlsx از همین ماژول می‌آید؛ ویرایشگر در پنجرهٔ خودش باز می‌شود و «ذخیره» روی همان فایل می‌نویسد'),
                 check(prefs.officeEditor, 'officeEditor')
+              )}
+              <div className="pref-group">{t('OpenDocument (ODT، ODS، ODP)')}</div>
+              {row(
+                t('نمایشگر/ویرایشگر ODF (ZetaOffice)'),
+                t('با فعال کردن این گزینه، موتور آفلاین ZetaOffice (~۵۲ مگابایت) یک‌بار دریافت می‌شود و فایل‌های odt/ods/odp کاملاً آفلاین باز و ویرایش می‌شوند'),
+                <input
+                  type="checkbox"
+                  checked={prefs.odfEditor}
+                  onChange={(e) => {
+                    const next = e.target.checked
+                    onChange({ odfEditor: next })
+                    if (next && zetaStatus && !zetaStatus.installed && !zetaStatus.downloading) {
+                      void api.office.zetaInstall()
+                    }
+                  }}
+                />
+              )}
+              {prefs.odfEditor && zetaStatus && (
+                <div className="pref-row">
+                  <div className="pref-label">
+                    <span>{t('وضعیت موتور ODF')}</span>
+                    <span className="pref-sub">
+                      {zetaStatus.installed
+                        ? t('نصب‌شده و آماده (آفلاین)')
+                        : zetaStatus.downloading
+                          ? t('در حال دریافت… {n}٪', {
+                              n: fa(
+                                zetaStatus.total > 0
+                                  ? Math.min(100, Math.round((zetaStatus.progress / zetaStatus.total) * 100))
+                                  : 0
+                              )
+                            })
+                          : zetaStatus.error
+                            ? zetaStatus.error
+                            : t('دریافت‌نشده')}
+                    </span>
+                  </div>
+                  <div className="pref-ctrl">
+                    {!zetaStatus.installed && !zetaStatus.downloading && (
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => void api.office.zetaInstall()}
+                      >
+                        {t('دریافت موتور ODF')}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+              <div className="pref-group">{t('جداول CSV / TSV')}</div>
+              {row(
+                t('نمایشگر/ویرایشگر CSV (Glide Data Grid)'),
+                t('پیش‌نمایش و ویرایش سریع فایل‌های csv و tsv در جدول مجازی با جست‌وجو و ذخیرهٔ مستقیم'),
+                check(prefs.csvEditor, 'csvEditor')
               )}
               <div className="pref-group">{t('تصویر و گالری')}</div>
               {row(

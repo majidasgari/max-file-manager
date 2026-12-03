@@ -342,16 +342,30 @@ export const isImage = (ext: string): boolean => KIND[ext] === 'image'
 export const isVideo = (ext: string): boolean => KIND[ext] === 'video'
 
 /** Which embedded office editor opens a file. */
-export type OfficeKind = 'docx' | 'pptx' | 'xlsx' | 'odf'
+export type OfficeKind = 'docx' | 'pptx' | 'xlsx' | 'odf' | 'csv'
 const OFFICE: Record<string, OfficeKind> = {
   docx: 'docx',
   pptx: 'pptx',
   xlsx: 'xlsx',
   odt: 'odf',
   ods: 'odf',
-  odp: 'odf'
+  odp: 'odf',
+  csv: 'csv',
+  tsv: 'csv'
 }
 export const officeKindOf = (ext: string): OfficeKind | null => OFFICE[(ext || '').toLowerCase()] ?? null
+
+/** Returns the office editor kind only if the corresponding preference toggle is enabled. */
+export function enabledOfficeKind(
+  ext: string,
+  opts: { office?: boolean; odf?: boolean; csv?: boolean }
+): OfficeKind | null {
+  const kind = officeKindOf(ext)
+  if (!kind) return null
+  if (kind === 'odf') return opts.odf ? kind : null
+  if (kind === 'csv') return opts.csv ? kind : null
+  return opts.office ? kind : null
+}
 
 /** The extension of a path (no dot, lowercase); `''` when there is none. */
 export const extOfPath = (p: string): string => {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { setLang } from './i18n.ts'
 import test from 'node:test'
-import {clock, seekTarget, errText, childPathIn, defaultSubtitleTrack, thumbUrl, audioTargets, baseName, cleanMarkNames, crumbs, dirOf, extOfPath, groupEntries, isAbsolutePath, isIgnoredName, isNavigablePath, isRemotePath, fa, fileUri, fmtDate, fmtSize, groupLabel, joinPath, kindOf, matchCustomCommand, mediaUrl, menuTargets, modeString, navIndex, officeKindOf, openAction, opensInEditor, orderEntries, parsePlaylist, isPlaylistName, archiveBrowseAllowed, archiveStemName, isZipName, normalizePath, permLevel, permMode, planRename, reorderItem, sidewaysMove, sortEntries, terminalDir, toJalali, typeLabel, downloadUrl} from './format.ts'
+import {clock, seekTarget, errText, childPathIn, defaultSubtitleTrack, thumbUrl, audioTargets, baseName, cleanMarkNames, crumbs, dirOf, enabledOfficeKind, extOfPath, groupEntries, isAbsolutePath, isIgnoredName, isNavigablePath, isRemotePath, fa, fileUri, fmtDate, fmtSize, groupLabel, joinPath, kindOf, matchCustomCommand, mediaUrl, menuTargets, modeString, navIndex, officeKindOf, openAction, opensInEditor, orderEntries, parsePlaylist, isPlaylistName, archiveBrowseAllowed, archiveStemName, isZipName, normalizePath, permLevel, permMode, planRename, reorderItem, sidewaysMove, sortEntries, terminalDir, toJalali, typeLabel, downloadUrl} from './format.ts'
 
 type Entry = {
   name: string
@@ -714,8 +714,18 @@ test('officeKindOf: only the embedded editors, never a lookalike', () => {
   assert.equal(officeKindOf('odt'), 'odf')
   assert.equal(officeKindOf('ODS'), 'odf')
   assert.equal(officeKindOf('odp'), 'odf')
+  assert.equal(officeKindOf('csv'), 'csv')
+  assert.equal(officeKindOf('TSV'), 'csv')
   assert.equal(officeKindOf('doc'), null)
   assert.equal(officeKindOf(''), null)
+})
+
+test('enabledOfficeKind: gates each engine by its own toggle', () => {
+  assert.equal(enabledOfficeKind('docx', { office: true, odf: false, csv: false }), 'docx')
+  assert.equal(enabledOfficeKind('odt', { office: true, odf: false, csv: false }), null)
+  assert.equal(enabledOfficeKind('odt', { office: false, odf: true, csv: false }), 'odf')
+  assert.equal(enabledOfficeKind('csv', { office: true, odf: true, csv: false }), null)
+  assert.equal(enabledOfficeKind('csv', { office: false, odf: false, csv: true }), 'csv')
 })
 
 test('extOfPath follows the last dot, not the first one in a folder', () => {

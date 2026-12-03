@@ -80,6 +80,10 @@ export type Prefs = {
   pdfSplit: number
   /** the optional DOCX/PPTX/XLSX viewer/editor (the same module in the preview and its own window) */
   officeEditor: boolean
+  /** نمایشگر/ویرایشگر ODF (ZetaOffice WASM — در اولین فعال‌سازی دریافت می‌شود) */
+  odfEditor: boolean
+  /** نمایشگر/ویرایشگر جدول CSV/TSV (Glide Data Grid) */
+  csvEditor: boolean
   columns: ColId[]
   /** pixel width per optional column; a missing entry uses the built-in width */
   colWidths: Record<string, number>
@@ -345,6 +349,8 @@ export const DEFAULTS: Prefs = {
   pdfEditor: false,
   pdfSplit: 0.5,
   officeEditor: false,
+  odfEditor: false,
+  csvEditor: false,
   columns: ['type', 'size', 'date'],
   colWidths: {},
   gridMeta: ['size'],
@@ -720,6 +726,8 @@ export function mergePrefs(
     layout: p.layout === 'single' ? 'single' : 'dual',
     pdfEditor: p.pdfEditor === true,
     officeEditor: p.officeEditor === true,
+    odfEditor: p.odfEditor === true,
+    csvEditor: p.csvEditor === true,
     pdfSplit:
       typeof p.pdfSplit === 'number' && Number.isFinite(p.pdfSplit)
         ? Math.min(0.8, Math.max(0.25, p.pdfSplit))

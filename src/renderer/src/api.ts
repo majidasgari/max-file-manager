@@ -970,6 +970,29 @@ export type Api = {
       weight: number,
       style: 'normal' | 'italic'
     ): Promise<{ bytes: Uint8Array; hash: string } | { error: string }>
+    zetaStatus(): Promise<{
+      installed: boolean
+      downloading: boolean
+      progress: number
+      total: number
+      error: string
+    }>
+    zetaInstall(): Promise<{
+      installed: boolean
+      downloading: boolean
+      progress: number
+      total: number
+      error: string
+    }>
+    onZetaStatus(
+      cb: (status: {
+        installed: boolean
+        downloading: boolean
+        progress: number
+        total: number
+        error: string
+      }) => void
+    ): () => void
   }
   /** the built renderer's own font/wasm assets, which the office engines fetch */
   asset: {

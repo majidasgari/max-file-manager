@@ -199,7 +199,7 @@ import { conflictOf, type ConflictPolicy } from '../shared/conflict.ts'
 import { BUNDLED_FONTS } from '../shared/fonts.ts'
 import { PortalServer, type PortalRequestData } from './portal.ts'
 import { installPortal, portalInstalled, uninstallPortal } from './portal-install.ts'
-import { handleAppProtocol, handleZetaProtocol } from './zetaoffice.ts'
+import { handleAppProtocol, handleZetaProtocol, installZetaOffice, zetaStatus } from './zetaoffice.ts'
 
 // mfm:// serves local files to <img> so the renderer never gets a filesystem API.
 protocol.registerSchemesAsPrivileged([
@@ -395,7 +395,7 @@ async function fillStats(entries: Entry[]): Promise<void> {
 
 const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'avif'])
 /** The optional office module: formats its engines (OOXML + ZetaOffice ODF) read and write. */
-const OFFICE_EXT = new Set(['docx', 'pptx', 'xlsx', 'odt', 'ods', 'odp'])
+const OFFICE_EXT = new Set(['docx', 'pptx', 'xlsx', 'odt', 'ods', 'odp', 'csv', 'tsv'])
 /** What the bundled office engines fetch: substitute fonts and the HarfBuzz bytecode. */
 const ASSET_EXT = new Set(['ttf', 'otf', 'woff', 'woff2', 'wasm'])
 
@@ -3039,10 +3039,14 @@ app.whenReady().then(async () => {
   })
   ipcMain.handle('office:save', async (_e, p: string, bytes: Uint8Array) => {
     if (typeof p !== 'string' || !path.isAbsolute(p)) return { error: 'مسیر نامعتبر' }
-    if (!OFFICE_EXT.has(path.extname(p).slice(1).toLowerCase())) return { error: 'قالب پشتیبانی نمی‌شود' }
-    if (!(bytes instanceof Uint8Array) || bytes.byteLength < 4) return { error: 'دادهٔ سند نامعتبر' }
-    // every OOXML package is a zip: refuse anything else coming back from the renderer
-    if (Buffer.from(bytes.subarray(0, 4)).toString('latin1') !== 'PK\x03\x04') {
+    const ext = path.extname(p).slice(1).toLowerCase()
+    if (!OFFICE_EXT.has(ext)) return { error: 'قالب پشتیبانی نمی‌شود' }
+    const isCsv = ext === 'csv' || ext === 'tsv'
+    if (!(bytes instanceof Uint8Array) || (!isCsv && bytes.byteLength < 4)) {
+      return { error: 'دادهٔ سند نامعتبر' }
+    }
+    // every OOXML/ODF package is a zip: refuse anything else coming back from the renderer
+    if (!isCsv && Buffer.from(bytes.subarray(0, 4)).toString('latin1') !== 'PK\x03\x04') {
       return { error: 'دادهٔ سند نامعتبر' }
     }
     try {
@@ -3056,6 +3060,8 @@ app.whenReady().then(async () => {
       return { error: e instanceof Error ? e.message : String(e) }
     }
   })
+  ipcMain.handle('zeta:status', () => zetaStatus())
+  ipcMain.handle('zeta:install', () => installZetaOffice())
   /**
    * The office engines only shape with bytes a resolver gives them. These two answer with the
    * machine's own fonts: a family list for the picker and one selected face at a time. The

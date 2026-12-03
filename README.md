@@ -1,8 +1,23 @@
 # Max. File Manager
 
-A two-pane desktop file manager for Linux (KDE first), Windows and macOS, built to the Directory Opus class: real tabs, a transfer queue, cloud folders and remote servers, an indexed search, folder comparison and sync, an archive engine, document editing for Office files and Markdown, a PDF annotator, USB drives, and a loopback agent API over the *same* operations the UI calls. Built with Electron, TypeScript and React. **English by default**, Persian (RTL) one click away, and every path and file name keeps its own direction. The complete **Pure** icon set (3,000+ SVGs) ships inside the app, so files look the same on every machine.
+**A two-pane desktop file manager built to the Directory Opus class — for Linux (KDE first), Windows and macOS.**
+
+Real tabs, a transfer queue with undo, cloud folders and remote servers, an indexed search, folder comparison and sync, an archive engine, real document editing (Office, OpenDocument, CSV, Markdown), a PDF annotator, images and players, USB drives, desktop integration, and a loopback agent API over the *same* operations the UI calls. Electron + TypeScript + React, with the complete **Pure** icon set (3,000+ SVGs) inside the app so files look the same on every machine. **English by default**, Persian (RTL) one click away, and every path and file name keeps its own direction.
 
 ![two panes, grid view](docs/screenshot-main.png)
+
+## By the numbers
+
+| | |
+|---|---|
+| **3** desktop systems | Linux (KDE/Plasma first), Windows, macOS — one codebase |
+| **2** independent panes | each with its own tabs, history, view, folder memory and filter |
+| **52** commands | one registry; toolbar, overflow ribbon, status bar and shortcut editor read it |
+| **128** agent tools | loopback API over the same main-process functions the UI calls |
+| **3,000+** icons | the full Pure set ships inside the app, offline |
+| **10** colour palettes | on top of dark / light / auto, plus 7 embedded fonts and any system font |
+| **590** unit tests | transfers, archives, hashes, sync, cloud, keys, prefs, CSV, office plumbing |
+| **0** telemetry | no accounts, no analytics; the one download is the optional ODF runtime you ask for |
 
 ## At a glance
 
@@ -10,15 +25,23 @@ A two-pane desktop file manager for Linux (KDE first), Windows and macOS, built 
 |---|---|
 | **Two panes, real tabs** | pinned tabs, drag to reorder, rename, lock (a locked tab opens a new one instead of navigating), per-tab colour, folder icon, tab menu, `Ctrl+T`/`Ctrl+W`, reopen a closed tab, per-pane back/forward history |
 | **Layout is yours** | tabs on top or at the bottom, tabs as a vertical column in the sidebar, sidebar left or right, a resizable folder tree on its own, single or dual pane, four levels of file-area tint — every default is what the app did before the option existed |
-| **Nothing is overwritten** | an existing name becomes `name (2).ext`; delete goes to the OS trash unless you hold `Shift` |
-| **Transfers never block the UI** | a queue with byte progress, speed, pause/resume, cancel, per-item errors, a per-file log and one undo step |
+| **Nothing is overwritten** | an existing name becomes `name (2).ext`; delete goes to the OS trash unless you hold `Shift`; every transfer is one undo step |
+| **Transfers never block the UI** | a queue with byte progress, speed, pause/resume, cancel, per-item errors, a per-file log, and a conflict policy (keep / overwrite / skip / newer) chosen once and honoured everywhere |
 | **Every folder remembered** | view, columns, sort, grouping, colour, icon, labels, stars, notes and pins live in the folder's own `.mfm.json`, so a folder opens next month the way you left it — and other file managers see it too |
-| **Real documents, not previews** | DOCX, PPTX, XLSX and ODF (ODT, ODS, ODP) open in a real editor and save back without leaving the file; PDF gets annotations written into the PDF itself; Markdown has a visual editor, source view and PDF export |
+| **Real documents, not previews** | DOCX, PPTX and XLSX open in a real editor; ODT, ODS and ODP run the LibreOffice WASM engine offline; CSV/TSV open in a virtual data grid; PDF annotations are written into the PDF itself; Markdown has a visual editor, source view and PDF export |
 | **Local, remote, cloud, USB** | FTP/FTPS/SFTP/S3 tabs, Google Drive, Dropbox, OneDrive and WebDAV folders kept in step by a three-way comparison, plus removable drives that mount and eject from the sidebar ([docs/CLOUD.md](docs/CLOUD.md), [docs/REMOTE.md](docs/REMOTE.md)) |
 | **It can be the system file manager** | answers the XDG file-chooser portal on Linux, registers as the shell's folder handler on Windows (and takes over `Win+E` with a low-level hook), opens folders from the macOS shell, has a tray, a global hotkey, and can set the desktop wallpaper |
 | **One command registry** | 52 actions and every key rebindable (`commands.ts`); the toolbar, the overflow ribbon, the shortcut editor and the status bar read the same list |
 | **Agents, off by default** | a bearer-token loopback API exposing 128 tools over the *same* main-process functions the UI calls ([docs/MCP.md](docs/MCP.md)) |
 | **The file view never runs web content** | `contextIsolation`, no `fs` and no `file://` in the renderer; images and PDFs travel over `mfm://`, which serves absolute paths only |
+
+## Why it feels different
+
+- **The app remembers the folder, not a global default.** A folder carries its own view, sort, grouping, columns, colour, icon, labels and notes. Going back to it — next week, on another machine — restores that, instead of imposing whatever you last used elsewhere.
+- **Nothing disappears quietly.** Name collisions are renamed, deletes use the OS trash, extraction defaults to "keep both", background sync skips conflicting paths and waits for you, and unsaved editor buffers come back as drafts instead of being written over your file.
+- **One engine, many doors.** The toolbar button, the keyboard shortcut, the context menu, the drag-and-drop target and the agent API all call the same main-process functions. There is no second, weaker path for automation.
+- **Offline first, with one honest download.** Everything except the optional ODF runtime works with no network. That runtime (~52 MB of LibreOffice WASM) is fetched once from `cdn.zetaoffice.net` when you enable ODF, stored under `userData/zetaoffice`, and then runs completely offline.
+- **Built for huge folders.** Listings, tabs, the folder tree, the sync workspace and the CSV grid are all virtualized: a 100,000-file folder mounts only the visible slice.
 
 ## Panes, tabs and views
 
@@ -55,8 +78,13 @@ Three views share one keyboard and selection model: **details** with sortable co
 
 `F4` is the editor: a visual Markdown surface (Milkdown/Crepe — slash menu, tables, task lists, CodeMirror blocks) or the highlighted source view, atomic `Ctrl+S`, and a one-button PDF export with embedded Vazirmatn. Opening a second text file saves the first one if it changed, and unsaved buffers are kept as drafts that are offered back after a crash — never written over your file silently.
 
-- **Office** (optional, Settings → Embedded Editors & Media): DOCX, PPTX and XLSX open in a separate editor window as *documents*, with real formatting, the fonts installed on the system resolved on demand (`fc-list` on Linux), and ODF (ODT, ODS, ODP) runs completely offline via ZetaOffice/`zetajs` (LibreOffice WASM), with `Ctrl+S` writing back to the same file atomically with a `.mfm-backup` beside it. Each format is its own lazy chunk, so opening a DOCX does not load the spreadsheet or ODF engine.
-- **PDF** (optional): read-only viewing everywhere, plus an annotation editor that stores highlights/notes *inside the PDF* (`/Annots`, no sidecar), with a backup on every save. In the Markdown editor a resizable PDF half can sit next to the source (`prefs.pdfSplit`), and the same reader keeps its page and viewpoint across saves.
+The optional document engines are three separate switches under **Settings → Embedded editors and media**, each with its own lazy chunk, so turning one on or opening one format never loads the others:
+
+- **Office** (EigenPal): DOCX, PPTX and XLSX open in a separate editor window as *documents* — real formatting, tables, styles, and an editable spreadsheet. Fonts installed on the system are resolved on demand (`fc-list` on Linux) and offered in the editor's font picker, including Persian families. `Ctrl+S` writes back to the same file atomically with an `.mfm-backup` beside it.
+- **OpenDocument** (ZetaOffice): ODT, ODS and ODP run LibreOffice itself as WebAssembly through `zetajs`, in an isolated `mfm-zeta://` frame with COOP/COEP so Emscripten threads work. The runtime is downloaded once (~52 MB, with a progress bar in Settings) and then the editor is **fully offline**, with the same atomic save and backup.
+- **CSV / TSV** (Glide Data Grid): a virtualized spreadsheet view that reads the delimiter (comma, semicolon or tab) and the BOM, handles RFC 4180 quoting and multi-line cells, lets you edit cells, paste blocks, resize columns, add rows and columns, and search with `Ctrl+F` — then serializes back byte-faithfully and saves atomically.
+
+**PDF** (optional): read-only viewing everywhere, plus an annotation editor that stores highlights/notes *inside the PDF* (`/Annots`, no sidecar), with a backup on every save. In the Markdown editor a resizable PDF half can sit next to the source (`prefs.pdfSplit`), and the same reader keeps its page and viewpoint across saves.
 
 Both players are windows of their own, so they survive switching folders:
 
@@ -108,7 +136,7 @@ The walker behind "find here" is breadth-first with a time budget, checks names 
 
 ## Settings
 
-One typed preferences object in SQLite, persisted atomically with the window and session state: 17 pages — appearance and colour, window and layout, file display, columns, toolbar, shortcuts (with conflict detection), agents, search, file types, default applications, archive, images and media, transfers, clouds, file operations, startup, advanced. Ten colour palettes on top of light/dark/auto, seven embedded open-source fonts plus any installed or imported font, a live English/Persian switch, custom commands, drives, and a rebindable key for every command.
+One typed preferences object in SQLite, persisted atomically with the window and session state: 17 pages — appearance and colour, window and layout, file display, columns, toolbar, shortcuts (with conflict detection), agents, search, file types, default applications, archive, embedded editors and media, transfers, clouds, file operations, startup, advanced. Ten colour palettes on top of light/dark/auto, seven embedded open-source fonts plus any installed or imported font, a live English/Persian switch, custom commands, drives, and a rebindable key for every command.
 
 ![settings](docs/screenshot-settings.png)
 
@@ -135,9 +163,9 @@ A loopback HTTP API with a bearer token (`~/.config/max-file-manager/mcp.json`, 
 ```sh
 npm install
 npm run dev        # dev window with hot reload
-npm test           # 586 unit tests: transfers, undo, search, archives, previews, hashes,
+npm test           # 590 unit tests: transfers, undo, search, archives, previews, hashes,
                    # folder meta, icon packs, keys, prefs, sorting, templates, cloud compare,
-                   # sync/rsync/restic, images, tags, shortcuts, office and PDF plumbing
+                   # sync/rsync/restic, images, tags, shortcuts, office/PDF/CSV plumbing
 npm run typecheck
 npm run build && npm start
 ```
@@ -165,8 +193,9 @@ Listing, stat, transfers, hashing, archive reading and the SQLite index are nati
 
 ```
 src/main/index.ts        window and chrome, filesystem IPC, folder sizes, session state, mfm:// and
-                         thumb://, tray and global hotkey, office/PDF byte plumbing
-src/main/zetaoffice.ts   local offline ZetaOffice/zetajs protocol (mfm-zeta://, mfm-app:// COOP/COEP)
+                         thumb://, tray and global hotkey, office/PDF/CSV byte plumbing
+src/main/zetaoffice.ts   offline ZetaOffice/zetajs runtime: on-demand download, mfm-zeta:// serving,
+                         mfm-app:// assets and the COOP/COEP headers Emscripten threads need
 src/main/jobs.ts         transfer queue: progress, pause, cancel, undo, batch rename, mkdir, templates
 src/main/ops.ts          trash/permanent delete and freeName — the only place that deletes
 src/main/search.ts       recursive walk, name matcher, content search, duplicate finder
@@ -194,8 +223,11 @@ src/main/mcp.ts          loopback agent API over the same operations, token, aud
 src/preload/index.ts     the only bridge into the renderer
 src/renderer/src/        React UI: App, Pane, TabStrip, Sidebar, TreePane, BookmarkBar,
                          PortalPicker, Preferences, VideoPlayer, Standalone*, Editor,
-                         OfficeEditor, PdfPreview, Gallery, PreviewPanel, i18n.ts,
-                         prefs.ts, format.ts, themes.ts, commands.ts, pure-set.ts
+                         OfficeEditor, office-docx/pptx/xlsx/odf/csv, PdfPreview, Gallery,
+                         PreviewPanel, i18n.ts, prefs.ts, format.ts, themes.ts, commands.ts,
+                         pure-set.ts
+src/renderer/src/csv-core.ts        pure RFC 4180 CSV/TSV parser, serializer, delimiter detector
+src/renderer/src/office-csv.tsx     virtualized CSV/TSV editor (Glide Data Grid)
 bin/mfm-mcp.mjs          dependency-free stdio MCP bridge
 docs/                    FEATURES.md (Opus matrix), PREFERENCES.md, MCP.md, CLOUD.md,
                          REMOTE.md, SYNC.md, ARCHIVES.md, INTEGRATION.md, RELEASE.md

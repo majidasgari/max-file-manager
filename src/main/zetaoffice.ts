@@ -4,9 +4,12 @@
  * ZetaOffice uses Emscripten pthreads (SharedArrayBuffer), which Chromium only exposes when
  * the top-level document and the worker/WASM origin are cross-origin isolated (COOP + COEP).
  */
-import { app } from 'electron'
-import { promises as fs } from 'node:fs'
+import { app, BrowserWindow } from 'electron'
+import { createWriteStream, existsSync, promises as fs } from 'node:fs'
+import https from 'node:https'
 import path from 'node:path'
+import { pipeline } from 'node:stream/promises'
+import { createBrotliDecompress, createGunzip } from 'node:zlib'
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -30,10 +33,125 @@ const ISOLATION_HEADERS: Record<string, string> = {
   'Cross-Origin-Resource-Policy': 'cross-origin'
 }
 
+const ZETA_CDN = 'https://cdn.zetaoffice.net/zetaoffice_latest/'
+const ZETA_FILES = ['soffice.js', 'soffice.wasm', 'soffice.data', 'soffice.data.js.metadata'] as const
+
+export type ZetaStatus = {
+  installed: boolean
+  downloading: boolean
+  progress: number
+  total: number
+  error: string
+}
+
+let downloading = false
+let progressBytes = 0
+let totalBytes = 0
+let lastError = ''
+let activeDownload: Promise<ZetaStatus> | null = null
+
 export function zetaOfficeDir(): string {
-  return app.isPackaged
-    ? path.join(process.resourcesPath, 'zetaoffice')
-    : path.join(app.getAppPath(), 'resources', 'zetaoffice')
+  const userDir = path.join(app.getPath('userData'), 'zetaoffice')
+  if (ZETA_FILES.every((f) => existsSync(path.join(userDir, f)))) return userDir
+  if (!app.isPackaged) {
+    const devDir = path.join(app.getAppPath(), 'resources', 'zetaoffice')
+    if (ZETA_FILES.every((f) => existsSync(path.join(devDir, f)))) return devDir
+  }
+  return userDir
+}
+
+export function zetaStatus(): ZetaStatus {
+  const dir = zetaOfficeDir()
+  const installed = ZETA_FILES.every((f) => existsSync(path.join(dir, f)))
+  return {
+    installed,
+    downloading,
+    progress: progressBytes,
+    total: totalBytes,
+    error: lastError
+  }
+}
+
+function broadcastStatus(): void {
+  const status = zetaStatus()
+  for (const w of BrowserWindow.getAllWindows()) {
+    if (!w.isDestroyed()) w.webContents.send('zeta:status', status)
+  }
+}
+
+function downloadFile(url: string, dest: string, onBytes: (n: number) => void): Promise<void> {
+  return new Promise((resolve, reject) => {
+    https
+      .get(url, (res) => {
+        if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+          res.resume()
+          void downloadFile(res.headers.location, dest, onBytes).then(resolve, reject)
+          return
+        }
+        if (res.statusCode !== 200) {
+          res.resume()
+          reject(new Error(`HTTP ${res.statusCode ?? 0} for ${path.basename(dest)}`))
+          return
+        }
+        const len = Number(res.headers['content-length'] ?? 0)
+        if (Number.isFinite(len) && len > 0) {
+          totalBytes += len
+          broadcastStatus()
+        }
+        res.on('data', (chunk: Buffer) => {
+          onBytes(chunk.length)
+        })
+        const enc = (res.headers['content-encoding'] ?? '').toLowerCase()
+        const out = createWriteStream(dest)
+        const stream =
+          enc === 'br'
+            ? pipeline(res, createBrotliDecompress(), out)
+            : enc === 'gzip'
+              ? pipeline(res, createGunzip(), out)
+              : pipeline(res, out)
+        void stream.then(resolve, reject)
+      })
+      .on('error', reject)
+  })
+}
+
+export function installZetaOffice(): Promise<ZetaStatus> {
+  if (activeDownload) return activeDownload
+  const current = zetaStatus()
+  if (current.installed) return Promise.resolve(current)
+
+  downloading = true
+  progressBytes = 0
+  totalBytes = 0
+  lastError = ''
+  broadcastStatus()
+
+  activeDownload = (async () => {
+    const dir = path.join(app.getPath('userData'), 'zetaoffice')
+    await fs.mkdir(dir, { recursive: true })
+    try {
+      for (const name of ZETA_FILES) {
+        const finalPath = path.join(dir, name)
+        if (existsSync(finalPath)) continue
+        const partPath = `${finalPath}.part`
+        await downloadFile(`${ZETA_CDN}${name}`, partPath, (n) => {
+          progressBytes += n
+          broadcastStatus()
+        })
+        await fs.rename(partPath, finalPath)
+      }
+      lastError = ''
+    } catch (e) {
+      lastError = e instanceof Error ? e.message : String(e)
+    } finally {
+      downloading = false
+      activeDownload = null
+      broadcastStatus()
+    }
+    return zetaStatus()
+  })()
+
+  return activeDownload
 }
 
 const ODF_HOST_HTML = `<!doctype html>

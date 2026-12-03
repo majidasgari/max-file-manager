@@ -24,8 +24,6 @@ extraResources:
     to: icon-music.png
   - from: build/icon-video.png
     to: icon-video.png
-  - from: resources/zetaoffice
-    to: zetaoffice
 # نام ثابت و بدون فاصله برای فایل‌های ریلیز (ویندوز/مک/لینوکس)
 artifactName: ${name}-${version}-${os}-${arch}.${ext}
 linux:

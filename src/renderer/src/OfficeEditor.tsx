@@ -24,7 +24,8 @@ const ENGINES = {
   docx: lazy(() => import('./office-docx')),
   pptx: lazy(() => import('./office-pptx')),
   xlsx: lazy(() => import('./office-xlsx')),
-  odf: lazy(() => import('./office-odf'))
+  odf: lazy(() => import('./office-odf')),
+  csv: lazy(() => import('./office-csv'))
 }
 
 /** The window header drives this; the side preview ignores it. */

@@ -6,7 +6,7 @@ import {
   type PlayerCapabilities,
   type Preview
 } from './api'
-import { dirOf, fa, fmtDate, fmtSize, isRemotePath, mediaUrl, officeKindOf, thumbUrl } from './format'
+import { dirOf, enabledOfficeKind, fa, fmtDate, fmtSize, isRemotePath, mediaUrl, thumbUrl } from './format'
 import { ChevronLeftIcon, ChevronRightIcon, FileIcon, FolderIcon, GridIcon, VideoIcon, XIcon } from './Icons'
 import { renderMarkdown } from './md'
 import { cleanHtml, isHtmlPath } from './html'
@@ -39,6 +39,10 @@ type Props = {
   pdfEditor?: boolean
   /** when the optional office module is on, docx/pptx/xlsx previews use it */
   officeEditor?: boolean
+  /** when the optional ODF module is on, odt/ods/odp previews use it */
+  odfEditor?: boolean
+  /** when the optional CSV module is on, csv/tsv previews use Glide Data Grid */
+  csvEditor?: boolean
   /** effective theme for the embedded editors */
   theme?: 'dark' | 'light'
 }
@@ -57,6 +61,8 @@ export function PreviewPanel({
   onNote,
   pdfEditor,
   officeEditor,
+  odfEditor,
+  csvEditor,
   theme = 'dark'
 }: Props) {
   const [rawData, setData] = useState<Preview | null>(null)
@@ -114,8 +120,12 @@ export function PreviewPanel({
   const lines = (data?.text ?? '').split(/\r?\n/)
   const lang = entry ? langFor(entry.path) : null
   const officeKind =
-    entry && officeEditor && !entry.dir && !isRemotePath(entry.path)
-      ? officeKindOf(entry.ext || '')
+    entry && !entry.dir && !isRemotePath(entry.path)
+      ? enabledOfficeKind(entry.ext || '', {
+          office: officeEditor,
+          odf: odfEditor,
+          csv: csvEditor
+        })
       : null
 
   useEffect(() => {
@@ -322,7 +332,7 @@ export function PreviewPanel({
                 dangerouslySetInnerHTML={{ __html: renderMarkdown(data.text ?? '', dirOf(entry.path)) }}
               />
             )}
-            {data?.kind === 'text' && !/\.(md|markdown|mdx)$/i.test(entry.path) && !isHtmlPath(entry.path) && (
+            {data?.kind === 'text' && !officeKind && !/\.(md|markdown|mdx)$/i.test(entry.path) && !isHtmlPath(entry.path) && (
               <div className="preview-text" dir="auto">
                 {lines.slice(0, 4000).map((ln, n) => (
                   <div className="pline" key={n}>

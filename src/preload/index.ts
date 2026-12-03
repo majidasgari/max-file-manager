@@ -337,7 +337,14 @@ contextBridge.exposeInMainWorld('api', {
     fontFamilies: () => ipcRenderer.invoke('office:fontFamilies'),
     /** one installed face by family/weight/style; main picks the file */
     fontFace: (family: string, weight: number, style: 'normal' | 'italic') =>
-      ipcRenderer.invoke('office:fontFace', { family, weight, style })
+      ipcRenderer.invoke('office:fontFace', { family, weight, style }),
+    zetaStatus: () => ipcRenderer.invoke('zeta:status'),
+    zetaInstall: () => ipcRenderer.invoke('zeta:install'),
+    onZetaStatus: (cb: (status: unknown) => void) => {
+      const fn = (_e: unknown, s: unknown): void => cb(s)
+      ipcRenderer.on('zeta:status', fn)
+      return () => ipcRenderer.removeListener('zeta:status', fn)
+    }
   },
   /**
    * The built renderer's own font/wasm assets. The office engines fetch them, and Chromium refuses

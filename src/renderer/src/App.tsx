@@ -109,7 +109,7 @@ import {
   mediaUrl,
   menuTargets,
   navIndex,
-  officeKindOf,
+  enabledOfficeKind,
   openAction,
   opensInEditor,
   orderEntries,
@@ -1964,12 +1964,15 @@ export default function App() {
       void api.app.openViewer('pdf', e.path)
       return
     }
-    // the optional office module: DOCX/PPTX/XLSX in their own window, saved back into the same file
+    // the optional office/ODF/CSV modules: open in their own window, saved back into the same file
     if (
-      prefs.officeEditor &&
       !panes?.[i].archive &&
       !isRemotePath(e.path) &&
-      officeKindOf(e.ext || '')
+      enabledOfficeKind(e.ext || '', {
+        office: prefs.officeEditor,
+        odf: prefs.odfEditor,
+        csv: prefs.csvEditor
+      })
     ) {
       void api.app.openViewer('office', e.path)
       return
@@ -3482,11 +3485,14 @@ export default function App() {
       ...(prefs.pdfEditor && entry && !entry.dir && (entry.ext || '').toLowerCase() === 'pdf'
         ? [{ id: 'pdfEdit', label: t('ویرایش PDF…'), icon: <DocIcon /> } as MenuItem]
         : []),
-      ...(prefs.officeEditor &&
-      entry &&
+      ...(entry &&
       !entry.dir &&
       !isRemotePath(entry.path) &&
-      officeKindOf(entry.ext || '')
+      enabledOfficeKind(entry.ext || '', {
+        office: prefs.officeEditor,
+        odf: prefs.odfEditor,
+        csv: prefs.csvEditor
+      })
         ? [{ id: 'officeEdit', label: t('ویرایش سند آفیس…'), icon: <DocIcon /> } as MenuItem]
         : []),
       ...(extractQuick.length
@@ -4624,6 +4630,8 @@ export default function App() {
       maxKB={prefs.previewMaxKB}
       pdfEditor={prefs.pdfEditor}
       officeEditor={prefs.officeEditor}
+      odfEditor={prefs.odfEditor}
+      csvEditor={prefs.csvEditor}
       theme={theme}
       onOpen={(p) => openExternal(p)}
       onClose={() => setPreviewOn(false)}
