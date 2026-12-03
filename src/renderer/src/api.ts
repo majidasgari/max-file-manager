@@ -1019,6 +1019,10 @@ export type Api = {
     minimize(): Promise<void>
     maximize(): Promise<void>
     close(): Promise<void>
+    /** unsaved work: ask this window before closing it, then `forceClose` once the user agreed */
+    setCloseGuard(on: boolean): Promise<boolean>
+    forceClose(): Promise<boolean>
+    onCloseRequest(cb: () => void): () => void
     isMaximized(): Promise<boolean>
     setFullscreen(on: boolean): Promise<boolean>
     getChrome(): Promise<Chrome>

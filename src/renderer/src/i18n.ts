@@ -672,6 +672,8 @@ const EN: Record<string, string> = {
   'تغییر عرض PDF': 'Resize the PDF pane',
   'PDF ذخیره شد': 'PDF saved',
   'ذخیره نشد': 'Could not save',
+  'تغییرات این PDF ذخیره نشده است. پیش از بستن ذخیره شود؟': 'This PDF has unsaved changes. Save before closing?',
+  'ذخیره و بستن': 'Save and close',
   'ویرایش PDF…': 'Edit PDF…',
   'ویرایشگر PDF (EmbedPDF)': 'PDF editor (EmbedPDF)',
   'کلیک روی PDF پنجرهٔ ویرایشگر را با هایلایت، یادداشت و امضا باز می‌کند؛ «ذخیره» روی همان فایل می‌نویسد': 'A PDF double-click opens the editor (highlight, notes, signatures); Save writes into the same file',

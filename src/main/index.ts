@@ -1210,6 +1210,14 @@ const senderWindow = (e: Electron.IpcMainInvokeEvent): BrowserWindow | null =>
 
 /** Track the standalone viewer/editor/music windows so quitting closes them too. */
 const childWindows = new Set<BrowserWindow>()
+/**
+ * Windows whose renderer has unsaved work. The PDF module registers its own `beforeunload`
+ * handler, which Electron honours by cancelling the close with no prompt at all; guarding here
+ * lets the window ask in its own dialog instead (save, discard, or stay).
+ */
+const closeGuards = new Set<number>()
+/** Windows whose renderer already agreed to close: the guard must not ask a second time. */
+const forcedClose = new Set<number>()
 /** One music window; a second open request brings the existing one forward. */
 let musicWindow: BrowserWindow | null = null
 /** One video window, single-instance like the music window. */
@@ -1272,8 +1280,17 @@ function openStandalone(
       }
     })
     childWindows.add(w)
+    // `w.id` is not readable once the window is destroyed, so keep it for the cleanup below
+    const winId = w.id
+    w.on('close', (e) => {
+      if (!closeGuards.has(winId) || forcedClose.has(winId)) return
+      e.preventDefault()
+      w.webContents.send('window:close-request')
+    })
     w.on('closed', () => {
       childWindows.delete(w)
+      closeGuards.delete(winId)
+      forcedClose.delete(winId)
       if (musicWindow === w) musicWindow = null
       if (videoWindow === w) videoWindow = null
       // Closing a player window must stop playback that lives in the main window (the music
@@ -3308,6 +3325,22 @@ app.whenReady().then(async () => {
     else if (action === 'maximize') (w.isMaximized() ? w.unmaximize() : w.maximize())
     else w.close()
   })
+  /** Unsaved work: while on, `close` asks the renderer instead of closing behind its back. */
+  ipcMain.handle('window:close-guard', (e, on: boolean) => {
+    const w = senderWindow(e)
+    if (!w) return false
+    if (on) closeGuards.add(w.id)
+    else closeGuards.delete(w.id)
+    return true
+  })
+  /** The user chose save or discard: tear the window down without asking again. */
+  ipcMain.handle('window:force-close', (e) => {
+    const w = senderWindow(e)
+    if (!w) return false
+    forcedClose.add(w.id)
+    w.destroy()
+    return true
+  })
   ipcMain.handle('app:quit', () => {
     // the tray keeps the window alive on close; a quit must not be turned into a hide
     quitting = true
@@ -3326,6 +3359,8 @@ app.whenReady().then(async () => {
   ipcMain.handle('window:getChrome', () => chrome)
   app.on('before-quit', () => {
     quitting = true
+    // a quit closes every window: an unsaved PDF must not hold the whole app hostage
+    closeGuards.clear()
   })
   ipcMain.handle(
     'window:setTray',

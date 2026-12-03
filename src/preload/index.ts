@@ -372,6 +372,14 @@ contextBridge.exposeInMainWorld('api', {
     minimize: () => ipcRenderer.invoke('window:control', 'minimize'),
     maximize: () => ipcRenderer.invoke('window:control', 'maximize'),
     close: () => ipcRenderer.invoke('window:control', 'close'),
+    /** unsaved work: the main process asks instead of closing the window silently */
+    setCloseGuard: (on: boolean) => ipcRenderer.invoke('window:close-guard', on),
+    forceClose: () => ipcRenderer.invoke('window:force-close'),
+    onCloseRequest: (cb: () => void) => {
+      const fn = () => cb()
+      ipcRenderer.on('window:close-request', fn)
+      return () => ipcRenderer.removeListener('window:close-request', fn)
+    },
     isMaximized: () => ipcRenderer.invoke('window:isMax'),
     setFullscreen: (on: boolean) => ipcRenderer.invoke('window:fullscreen', on),
     getChrome: () => ipcRenderer.invoke('window:getChrome'),
