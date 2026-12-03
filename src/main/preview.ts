@@ -40,8 +40,8 @@ const IMAGE = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'avif'
 const AUDIO = new Set(['mp3', 'flac', 'wav', 'ogg', 'm4a', 'opus'])
 // office documents have no textual preview: the optional office module renders them from bytes,
 // so they get their own kind instead of being read as text (a renamed/plain-text .docx stays binary)
-const NO_PREVIEW = new Set(['odt', 'ods', 'odp'])
-const OFFICE = new Set(['docx', 'pptx', 'xlsx'])
+const NO_PREVIEW = new Set<string>([])
+const OFFICE = new Set(['docx', 'pptx', 'xlsx', 'odt', 'ods', 'odp'])
 
 /** A preview is a glance, not a listing: the panel shows this many names of a big archive. */
 const ARCHIVE_PREVIEW_MAX = 500

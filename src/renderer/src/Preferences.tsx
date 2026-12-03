@@ -72,7 +72,7 @@ const PAGES: { id: Page; label: string }[] = [
   { id: 'filetypes', label: 'انواع فایل' },
   { id: 'defaultApps', label: 'برنامه‌های پیش‌فرض' },
   { id: 'archive', label: 'بایگانی' },
-  { id: 'media', label: 'تصویر و رسانه' },
+  { id: 'media', label: 'ویرایشگرهای توکار و رسانه' },
   { id: 'transfer', label: 'انتقال' },
   { id: 'cloud', label: 'ابرها' },
   { id: 'operations', label: 'عملیات فایل' },
@@ -1570,10 +1570,10 @@ export function Preferences({
                 t('کلیک روی PDF پنجرهٔ ویرایشگر را با هایلایت، یادداشت و امضا باز می‌کند؛ «ذخیره» روی همان فایل می‌نویسد'),
                 check(prefs.pdfEditor, 'pdfEditor')
               )}
-              <div className="pref-group">{t('آفیس (Word، PowerPoint، Excel)')}</div>
+              <div className="pref-group">{t('آفیس (Word، PowerPoint، Excel، ODF)')}</div>
               {row(
                 t('نمایشگر/ویرایشگر آفیس'),
-                t('پیش‌نمایش و دوبار کلیک docx/pptx/xlsx از همین ماژول می‌آید؛ ویرایشگر در پنجرهٔ خودش باز می‌شود و «ذخیره» روی همان فایل می‌نویسد'),
+                t('پیش‌نمایش و دوبار کلیک docx/pptx/xlsx و odt/ods/odp از همین ماژول می‌آید؛ ویرایشگر در پنجرهٔ خودش باز می‌شود و «ذخیره» روی همان فایل می‌نویسد'),
                 check(prefs.officeEditor, 'officeEditor')
               )}
               <div className="pref-group">{t('تصویر و گالری')}</div>

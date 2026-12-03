@@ -13,7 +13,7 @@ A two-pane desktop file manager for Linux (KDE first), Windows and macOS, built 
 | **Nothing is overwritten** | an existing name becomes `name (2).ext`; delete goes to the OS trash unless you hold `Shift` |
 | **Transfers never block the UI** | a queue with byte progress, speed, pause/resume, cancel, per-item errors, a per-file log and one undo step |
 | **Every folder remembered** | view, columns, sort, grouping, colour, icon, labels, stars, notes and pins live in the folder's own `.mfm.json`, so a folder opens next month the way you left it — and other file managers see it too |
-| **Real documents, not previews** | DOCX, PPTX and XLSX open in a real editor and save back without leaving the file; PDF gets annotations written into the PDF itself; Markdown has a visual editor, source view and PDF export |
+| **Real documents, not previews** | DOCX, PPTX, XLSX and ODF (ODT, ODS, ODP) open in a real editor and save back without leaving the file; PDF gets annotations written into the PDF itself; Markdown has a visual editor, source view and PDF export |
 | **Local, remote, cloud, USB** | FTP/FTPS/SFTP/S3 tabs, Google Drive, Dropbox, OneDrive and WebDAV folders kept in step by a three-way comparison, plus removable drives that mount and eject from the sidebar ([docs/CLOUD.md](docs/CLOUD.md), [docs/REMOTE.md](docs/REMOTE.md)) |
 | **It can be the system file manager** | answers the XDG file-chooser portal on Linux, registers as the shell's folder handler on Windows (and takes over `Win+E` with a low-level hook), opens folders from the macOS shell, has a tray, a global hotkey, and can set the desktop wallpaper |
 | **One command registry** | 52 actions and every key rebindable (`commands.ts`); the toolbar, the overflow ribbon, the shortcut editor and the status bar read the same list |
@@ -55,7 +55,7 @@ Three views share one keyboard and selection model: **details** with sortable co
 
 `F4` is the editor: a visual Markdown surface (Milkdown/Crepe — slash menu, tables, task lists, CodeMirror blocks) or the highlighted source view, atomic `Ctrl+S`, and a one-button PDF export with embedded Vazirmatn. Opening a second text file saves the first one if it changed, and unsaved buffers are kept as drafts that are offered back after a crash — never written over your file silently.
 
-- **Office** (optional, Settings → File display): DOCX, PPTX and XLSX open in a separate editor window as *documents*, with real formatting, the fonts installed on the system resolved on demand (`fc-list` on Linux), and `Ctrl+S` writing back to the same file atomically with a `.mfm-backup` beside it. Each format is its own lazy chunk, so opening a DOCX does not load the spreadsheet engine.
+- **Office** (optional, Settings → Embedded Editors & Media): DOCX, PPTX and XLSX open in a separate editor window as *documents*, with real formatting, the fonts installed on the system resolved on demand (`fc-list` on Linux), and ODF (ODT, ODS, ODP) runs completely offline via ZetaOffice/`zetajs` (LibreOffice WASM), with `Ctrl+S` writing back to the same file atomically with a `.mfm-backup` beside it. Each format is its own lazy chunk, so opening a DOCX does not load the spreadsheet or ODF engine.
 - **PDF** (optional): read-only viewing everywhere, plus an annotation editor that stores highlights/notes *inside the PDF* (`/Annots`, no sidecar), with a backup on every save. In the Markdown editor a resizable PDF half can sit next to the source (`prefs.pdfSplit`), and the same reader keeps its page and viewpoint across saves.
 
 Both players are windows of their own, so they survive switching folders:
@@ -135,7 +135,7 @@ A loopback HTTP API with a bearer token (`~/.config/max-file-manager/mcp.json`, 
 ```sh
 npm install
 npm run dev        # dev window with hot reload
-npm test           # 584 unit tests: transfers, undo, search, archives, previews, hashes,
+npm test           # 586 unit tests: transfers, undo, search, archives, previews, hashes,
                    # folder meta, icon packs, keys, prefs, sorting, templates, cloud compare,
                    # sync/rsync/restic, images, tags, shortcuts, office and PDF plumbing
 npm run typecheck
@@ -166,6 +166,7 @@ Listing, stat, transfers, hashing, archive reading and the SQLite index are nati
 ```
 src/main/index.ts        window and chrome, filesystem IPC, folder sizes, session state, mfm:// and
                          thumb://, tray and global hotkey, office/PDF byte plumbing
+src/main/zetaoffice.ts   local offline ZetaOffice/zetajs protocol (mfm-zeta://, mfm-app:// COOP/COEP)
 src/main/jobs.ts         transfer queue: progress, pause, cancel, undo, batch rename, mkdir, templates
 src/main/ops.ts          trash/permanent delete and freeName — the only place that deletes
 src/main/search.ts       recursive walk, name matcher, content search, duplicate finder

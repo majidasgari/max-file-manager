@@ -341,12 +341,15 @@ export const kindLabel = (k: Kind): string => t(LABEL[k])
 export const isImage = (ext: string): boolean => KIND[ext] === 'image'
 export const isVideo = (ext: string): boolean => KIND[ext] === 'video'
 
-/** Which embedded office editor opens a file. Only the formats the three modules really read. */
-export type OfficeKind = 'docx' | 'pptx' | 'xlsx'
+/** Which embedded office editor opens a file. */
+export type OfficeKind = 'docx' | 'pptx' | 'xlsx' | 'odf'
 const OFFICE: Record<string, OfficeKind> = {
   docx: 'docx',
   pptx: 'pptx',
-  xlsx: 'xlsx'
+  xlsx: 'xlsx',
+  odt: 'odf',
+  ods: 'odf',
+  odp: 'odf'
 }
 export const officeKindOf = (ext: string): OfficeKind | null => OFFICE[(ext || '').toLowerCase()] ?? null
 

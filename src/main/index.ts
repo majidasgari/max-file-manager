@@ -11,6 +11,7 @@ import {
   net,
   protocol,
   screen,
+  session,
   shell,
   type Rectangle
 } from 'electron'
@@ -198,11 +199,14 @@ import { conflictOf, type ConflictPolicy } from '../shared/conflict.ts'
 import { BUNDLED_FONTS } from '../shared/fonts.ts'
 import { PortalServer, type PortalRequestData } from './portal.ts'
 import { installPortal, portalInstalled, uninstallPortal } from './portal-install.ts'
+import { handleAppProtocol, handleZetaProtocol } from './zetaoffice.ts'
 
 // mfm:// serves local files to <img> so the renderer never gets a filesystem API.
 protocol.registerSchemesAsPrivileged([
   { scheme: 'mfm', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
-  { scheme: 'thumb', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }
+  { scheme: 'thumb', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
+  { scheme: 'mfm-app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
+  { scheme: 'mfm-zeta', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }
 ])
 
 type Chrome = { customTitlebar: boolean; rounded: boolean }
@@ -390,8 +394,8 @@ async function fillStats(entries: Entry[]): Promise<void> {
 }
 
 const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'avif'])
-/** The optional office module: exactly the three formats its engines read and write. */
-const OFFICE_EXT = new Set(['docx', 'pptx', 'xlsx'])
+/** The optional office module: formats its engines (OOXML + ZetaOffice ODF) read and write. */
+const OFFICE_EXT = new Set(['docx', 'pptx', 'xlsx', 'odt', 'ods', 'odp'])
 /** What the bundled office engines fetch: substitute fonts and the HarfBuzz bytecode. */
 const ASSET_EXT = new Set(['ttf', 'otf', 'woff', 'woff2', 'wasm'])
 
@@ -590,7 +594,8 @@ async function serveLocalFile(req: Request, p: string): Promise<Response> {
     'Accept-Ranges': 'bytes',
     'Cache-Control': 'no-cache',
     // without CORS the renderer can display the image but a canvas stays tainted and cannot be saved
-    'Access-Control-Allow-Origin': '*'
+    'Access-Control-Allow-Origin': '*',
+    'Cross-Origin-Resource-Policy': 'cross-origin'
   })
   const range = parseByteRange(req.headers.get('range'), st.size)
   const head = req.method === 'HEAD'
@@ -1135,7 +1140,7 @@ function createWindow(): BrowserWindow {
   w.on('unmaximize', () => w.webContents.send('window:maximized', false))
   const devUrl = process.env['ELECTRON_RENDERER_URL']
   if (devUrl) w.loadURL(devUrl)
-  else w.loadFile(path.join(__dirname, '../renderer/index.html'))
+  else w.loadURL('mfm-app://app/index.html')
   return w
 }
 
@@ -1308,7 +1313,9 @@ function openStandalone(
       for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v)
       void w.loadURL(url.toString())
     } else {
-      void w.loadFile(path.join(__dirname, '../renderer/index.html'), { query })
+      const url = new URL('mfm-app://app/index.html')
+      for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v)
+      void w.loadURL(url.toString())
     }
     return { ok: true }
   } catch (e) {
@@ -1346,6 +1353,7 @@ async function serveThumb(req: Request): Promise<Response> {
     const res = await net.fetch(pathToFileURL(file).toString())
     const headers = new Headers(res.headers)
     headers.set('Cache-Control', cacheControl)
+    headers.set('Cross-Origin-Resource-Policy', 'cross-origin')
     return new Response(res.body, { status: res.status, headers })
   }
 
@@ -1359,10 +1367,26 @@ async function serveThumb(req: Request): Promise<Response> {
   headers.set('Content-Type', mime)
   headers.set('Content-Length', String(st.size))
   headers.set('Cache-Control', cacheControl)
+  headers.set('Cross-Origin-Resource-Policy', 'cross-origin')
   return new Response(res.body, { status: res.status, headers })
 }
 
 app.whenReady().then(async () => {
+  if (process.env['ELECTRON_RENDERER_URL']) {
+    session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+      if (details.url.startsWith('http://localhost:') || details.url.startsWith('http://127.0.0.1:')) {
+        callback({
+          responseHeaders: {
+            ...details.responseHeaders,
+            'Cross-Origin-Opener-Policy': ['same-origin'],
+            'Cross-Origin-Embedder-Policy': ['require-corp']
+          }
+        })
+      } else {
+        callback({ responseHeaders: details.responseHeaders })
+      }
+    })
+  }
   void initPlayer()
   // the office font picker sees fonts the person imported through the app as well as the system's
   setUserFontDir(path.join(app.getPath('userData'), 'fonts'))
@@ -1405,6 +1429,8 @@ app.whenReady().then(async () => {
   })
 
   protocol.handle('thumb', serveThumb)
+  protocol.handle('mfm-zeta', handleZetaProtocol)
+  protocol.handle('mfm-app', (req) => handleAppProtocol(req, path.join(__dirname, '../renderer')))
 
   ipcMain.handle('thumbs:clear', () => clearThumbs())
 

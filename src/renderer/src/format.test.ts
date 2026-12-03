@@ -707,12 +707,14 @@ test('the right subtitle track starts on its own', () => {
   assert.equal(defaultSubtitleTrack([{ label: 'EN', lang: 'en' }, { label: 'DE', lang: 'de' }]), 0)
 })
 
-test('officeKindOf: only the three embedded editors, never a lookalike', () => {
+test('officeKindOf: only the embedded editors, never a lookalike', () => {
   assert.equal(officeKindOf('docx'), 'docx')
   assert.equal(officeKindOf('PPTX'), 'pptx')
   assert.equal(officeKindOf('xlsx'), 'xlsx')
+  assert.equal(officeKindOf('odt'), 'odf')
+  assert.equal(officeKindOf('ODS'), 'odf')
+  assert.equal(officeKindOf('odp'), 'odf')
   assert.equal(officeKindOf('doc'), null)
-  assert.equal(officeKindOf('odt'), null)
   assert.equal(officeKindOf(''), null)
 })
 
