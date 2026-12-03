@@ -637,8 +637,8 @@ export const RestoreIcon = () => (
     <path d="M8 8V6a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2" />
   </S>
 )
-export const ArchiveOpenIcon = () => (
-  <S>
+export const ArchiveOpenIcon = ({ size = 15 }: { size?: number }) => (
+  <S size={size}>
     <path d="M3 8a2 2 0 0 1 2-2h3.6a2 2 0 0 1 1.4.6L11.5 8H19a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
     <path d="M12 11v2M12 15v1" />
   </S>

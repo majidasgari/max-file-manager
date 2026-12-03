@@ -6,6 +6,7 @@ import { dropDestFor } from './drop.ts'
 import { dragLog } from './draglog'
 import type { ColId } from './prefs'
 import {
+  baseName,
   crumbs,
   fa,
   fileUri,
@@ -20,12 +21,13 @@ import {
   mediaUrl,
   thumbUrl,
   orderEntries,
+  paneEntries,
   typeLabel,
   type SortKey
 } from './format'
 import { PreviewPanel } from './PreviewPanel'
 import { TabStrip } from './TabStrip'
-import { CloudMark, EntryIcon, EyeIcon, EyeOffIcon, FilterIcon, LinkIcon, LockIcon, SortIcon } from './Icons'
+import { ArchiveOpenIcon, CloudMark, EntryIcon, EyeIcon, EyeOffIcon, FilterIcon, LinkIcon, LockIcon, SortIcon } from './Icons'
 import {
   ArrowUpIcon,
   ChevronDownIcon,
@@ -82,6 +84,8 @@ export type PaneState = {
   results: Entry[] | null
   /** archive path while virtual.kind === 'archive' */
   archive: string | null
+  /** which folder is open inside that archive (`''` is its root) */
+  archiveDir: string
   /** this pane shows a preview of an entry instead of a listing */
   preview: { entry: Entry; from: number } | null
   error: string
@@ -145,6 +149,8 @@ type Props = {
   onUp(): void
   onRefresh(): void
   onOpen(path: string): void
+  /** jump to a folder inside the open archive ('' is its root) */
+  onArchiveDir(inner: string): void
   onSel(paths: string[], mode: 'set' | 'toggle'): void
   /** a plain click on the empty space: drop the highlight but keep the keyboard cursor there */
   onCursor(path: string | null): void
@@ -399,7 +405,7 @@ export function Pane(props: Props) {
     return () => ro.disconnect()
   }, [])
 
-  const source = pane.virtual && pane.results ? pane.results : (pane.listing?.entries ?? [])
+  const source = paneEntries(pane)
   const pinSet = useMemo(() => new Set(pane.listing?.pins ?? []), [pane.listing?.pins])
   const labelMap = pane.listing?.labels ?? {}
   const ratingMap = pane.listing?.ratings ?? {}
@@ -426,6 +432,18 @@ export function Pane(props: Props) {
   const entries = useMemo(() => groups.flatMap((g) => g.entries), [groups])
 
   const cur = pane.tabs[pane.ti]
+  /** the folders opened inside the archive, as breadcrumb segments with their inner paths */
+  const archiveCrumbs = (() => {
+    const dir = pane.archiveDir ?? ''
+    if (!dir) return []
+    const out: { name: string; inner: string }[] = []
+    let acc = ''
+    for (const part of dir.split('/').filter(Boolean)) {
+      acc = acc ? `${acc}/${part}` : part
+      out.push({ name: part, inner: acc })
+    }
+    return out
+  })()
   // a single tab needs no strip; the + then lives in the path row so a new tab is still one click away
   const showTabs = props.forceTabStrip || pane.tabs.length > 1 || !props.hideSingleTab
   const TILE = tileGeo(props.tileSize, props.nameLines, props.gridMeta.length)
@@ -812,6 +830,34 @@ export function Pane(props: Props) {
                 <ChevronLeftIcon size={11} />
               </span>
             ))}
+            {pane.archive && (
+              // the path inside the archive continues the real one; the archive glyph and the
+              // accent colour are what tells a reader where the folder stops and the ZIP starts
+              <span className="crumb-archive">
+                <ArchiveOpenIcon size={11} />
+                <button
+                  className="crumb archive"
+                  dir="auto"
+                  title={pane.archive}
+                  onClick={() => props.onArchiveDir('')}
+                >
+                  {baseName(pane.archive)}
+                </button>
+                {archiveCrumbs.map((c) => (
+                  <span key={c.inner} className="crumb-wrap">
+                    <ChevronLeftIcon size={11} />
+                    <button
+                      className="crumb in-archive"
+                      dir="auto"
+                      title={c.inner}
+                      onClick={() => props.onArchiveDir(c.inner)}
+                    >
+                      {c.name}
+                    </button>
+                  </span>
+                ))}
+              </span>
+            )}
           </div>
         ) : (
           <div className="addr-edit">

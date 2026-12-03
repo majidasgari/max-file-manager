@@ -427,6 +427,67 @@ export const archiveStemName = (name: string): string => {
 
 export const isZipName = (name: string): boolean => /\.(zip|cbz)$/i.test(name)
 
+/** `archive!inner/dir` pseudo-paths: the archive file, then the entry path inside it. */
+const archivePrefix = (archive: string): string => archive + '!'
+
+/**
+ * The entries to show for an archive folder.
+ *
+ * An archive listing is one flat list of every member, so a folder only exists by showing up in
+ * the paths of its children. This narrows that list to the direct children of `inner` (`''` is
+ * the root) and synthesises a folder row for every level that has no directory entry of its own —
+ * most ZIP writers store files only. Explicit directory entries win, and a folder's date is the
+ * newest date under it, so the date column says something.
+ */
+export function archiveChildren(entries: Entry[], archive: string, inner: string): Entry[] {
+  const prefix = archivePrefix(archive)
+  const base = inner.replace(/^\/+|\/+$/g, '')
+  const scope = base ? `${base}/` : ''
+  const explicit: Entry[] = []
+  /** folder path inside the archive → newest mtime under it */
+  const dirs = new Map<string, number>()
+  for (const e of entries) {
+    if (!e.path.startsWith(prefix)) continue
+    const rel = e.path.slice(prefix.length)
+    if (scope && !rel.startsWith(scope)) continue
+    const rest = rel.slice(scope.length)
+    if (!rest) continue
+    const cut = rest.indexOf('/')
+    if (cut < 0) {
+      // the member list names an entry by its whole path inside the archive; a row shows the name
+      explicit.push(e.name === rest ? e : { ...e, name: rest })
+      continue
+    }
+    const path = `${prefix}${scope}${rest.slice(0, cut)}`
+    dirs.set(path, Math.max(dirs.get(path) ?? 0, e.mtime || 0))
+  }
+  const seen = new Set(explicit.map((e) => e.path))
+  const out = [...explicit]
+  for (const [path, mtime] of dirs) {
+    if (seen.has(path)) continue
+    const name = path.slice(prefix.length + scope.length)
+    out.push({ name, path, dir: true, size: 0, mtime, ext: '' })
+  }
+  return out
+}
+
+/**
+ * What a pane actually lists: a virtual listing replaces the folder, and an archive view is
+ * narrowed to the folder that is open inside it. App and Pane both go through this, so the
+ * keyboard cursor, the grouping and the rows can never disagree.
+ */
+export function paneEntries(pane: {
+  virtual: { kind: string } | null
+  results: Entry[] | null
+  listing: { entries: Entry[] } | null
+  archive?: string | null
+  archiveDir?: string
+}): Entry[] {
+  const source = pane.virtual && pane.results ? pane.results : (pane.listing?.entries ?? [])
+  if (pane.virtual?.kind !== 'archive' || !pane.archive) return source
+  return archiveChildren(source, pane.archive, pane.archiveDir ?? '')
+}
+
 /**
  * Double-click browsing is limited for ZIP only: a huge ZIP is still a normal file, and the
  * explicit «Browse archive» menu item bypasses this check. `0` means no limit.
@@ -474,20 +535,20 @@ export function openAction(
   // whatever the desktop would launch
   if (opts.playlist && !opts.virtual && isPlaylistName(e.name)) return 'playlist'
   if (opts.hasDefaultApp) return 'external'
-  // «Gallery» double-click: a document belongs in its own window and an archive in the preview
-  // panel — the in-pane editor covers the file manager, the archive reader takes the pane over.
+  // An archive the reader can take is entered in every mode. «Gallery» used to stop at a preview
+  // of the names even for a 17 MB ZIP: a preview is what a too-big archive falls back to, not
+  // what every archive gets.
+  if (opts.archive !== false && isArchiveName(e.name)) {
+    if (archiveBrowseAllowed(e.name, e.size, opts.archiveZipMaxMB ?? 0)) return 'archive'
+    // over the limit: Gallery keeps it in the preview panel, «Open» hands it to the desktop app
+    if (mode === 'gallery' && !opts.virtual) return 'preview'
+  }
+  // «Gallery» double-click: a document belongs in its own window — the in-pane editor covers the
+  // file manager, while the archive reader (above) takes the pane over on purpose.
   if (mode === 'gallery' && !opts.virtual) {
     if (opensInEditor(e)) return 'editorWindow'
-    if (opts.archive !== false && isArchiveName(e.name)) return 'preview'
   }
 
-  if (
-    opts.archive !== false &&
-    isArchiveName(e.name) &&
-    archiveBrowseAllowed(e.name, e.size, opts.archiveZipMaxMB ?? 0)
-  ) {
-    return 'archive'
-  }
   if (mode === 'open') return 'external'
   if (mode === 'preview') return 'preview'
   if (isHtmlPath(e.path) && !opts.virtual) return 'preview'

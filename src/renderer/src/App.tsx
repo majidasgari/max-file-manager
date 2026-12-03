@@ -111,6 +111,7 @@ import {
   navIndex,
   enabledOfficeKind,
   openAction,
+  paneEntries,
   opensInEditor,
   orderEntries,
   parsePlaylist,
@@ -267,6 +268,7 @@ const newPane = (dir: string): PaneState => {
     virtual: null,
     results: null,
     archive: null,
+    archiveDir: '',
     preview: null,
     error: '',
     loading: true,
@@ -1455,7 +1457,8 @@ export default function App() {
           hi: 0,
           virtual: null,
           results: null,
-          archive: null
+          archive: null,
+          archiveDir: ''
         })
       }
       const hist = [...s.hist.slice(0, s.hi + 1), dir]
@@ -1467,7 +1470,8 @@ export default function App() {
         hi: hist.length - 1,
         virtual: null,
         results: null,
-        archive: null
+        archive: null,
+        archiveDir: ''
       })
     })
   }
@@ -1502,7 +1506,8 @@ export default function App() {
           hi: 0,
           virtual: null,
           results: null,
-          archive: null
+          archive: null,
+          archiveDir: ''
         })
       }
       return patch(p, i, {
@@ -1512,7 +1517,8 @@ export default function App() {
         filter: '',
         virtual: null,
         results: null,
-        archive: null
+        archive: null,
+        archiveDir: ''
       })
     })
   }
@@ -1520,8 +1526,17 @@ export default function App() {
   const up = (i: number) => {
     const pane = panes?.[i]
     if (pane?.archive) {
-      // Inside an archive the "parent" is the folder that holds the archive, not the folder
-      // above the tab: leaving the archive must not skip past it.
+      // Inside an archive the "parent" is the folder above the open one; at its root it is the
+      // folder that holds the archive, not the folder above the tab.
+      const inner = pane.archiveDir ?? ''
+      if (inner) {
+        const cut = inner.lastIndexOf('/')
+        const parent = cut < 0 ? '' : inner.slice(0, cut)
+        const from = pane.archive + '!' + inner
+        if (parent) openArchiveDir(i, parent, from)
+        else openArchiveDir(i, '', from)
+        return
+      }
       go(i, dirOf(pane.archive))
       return
     }
@@ -1656,18 +1671,44 @@ export default function App() {
       setNote(r.error)
       return
     }
-    const label = `${baseName(archive)} · ${fa(r.entries.length)}${r.encrypted ? ` · ${t('رمزدار')}` : ''}`
+    // the archive's own name is already a breadcrumb: the chip only carries the state
+    const label = `${t('{n} مورد در آرشیو', { n: fa(r.entries.length) })}${
+      r.encrypted ? ` · ${t('رمزدار')}` : ''
+    }`
     setPanes((p) =>
       p &&
       patch(p, i, {
         virtual: { kind: 'archive', label },
         results: r.entries,
         archive,
+        archiveDir: '',
         sel: [],
         loading: false
       })
     )
     if (r.encrypted) setNote(t('این آرشیو رمز دارد؛ برای استخراج رمز لازم است'))
+  }
+
+  /**
+   * Move between folders inside the open archive: the members list is flat, so the folder is a
+   * filter over it (`archiveDir`), not a listing of its own. `select` restores the cursor on the
+   * folder we just came out of, like `go` does for real folders.
+   */
+  const openArchiveDir = (i: number, inner: string, select?: string) => {
+    setPanes((p) => {
+      if (!p) return p
+      const me = p[i]
+      if (!me?.archive) return p
+      const clean = inner.replace(/^\/+|\/+$/g, '')
+      // the label stays as `openArchive` wrote it: the same archive, one folder deeper
+      return patch(p, i, {
+        archiveDir: clean,
+        sel: select ? [select] : [],
+        filter: '',
+        error: '',
+        loading: false
+      })
+    })
   }
 
   /** Compress the selection into a zip; the dialog decides name, level and destination. */
@@ -1951,12 +1992,17 @@ export default function App() {
   }
 
   const openEntry = (i: number, p: string) => {
+    const me = panes?.[i]
     const e =
-      panes?.[i].listing?.entries.find((x) => x.path === p) ??
-      panes?.[i].results?.find((x) => x.path === p)
+      // an archive listing synthesises folder rows, so the visible list is the first place to look
+      (me ? paneEntries(me).find((x) => x.path === p) : undefined) ??
+      me?.listing?.entries.find((x) => x.path === p) ??
+      me?.results?.find((x) => x.path === p)
     if (!e) return
     if (e.dir) {
-      go(i, e.path)
+      // inside an archive a folder is a narrower view of the same flat member list, never a load
+      if (me?.archive && p.startsWith(me.archive + '!')) openArchiveDir(i, p.slice(me.archive.length + 1))
+      else go(i, e.path)
       return
     }
     // the optional PDF editor: its own window, annotations saved back into the same file
@@ -2080,7 +2126,7 @@ export default function App() {
   const bookmarkTarget = (i: number): string => {
     const me = panes?.[i]
     if (!me) return ''
-    const source = me.virtual && me.results ? me.results : (me.listing?.entries ?? [])
+    const source = paneEntries(me)
     const picked = me.sel
       .map((p) => source.find((e) => e.path === p))
       .find((e) => e?.dir)
@@ -2235,8 +2281,12 @@ export default function App() {
   const entryOf = (i: number, path: string | null) => {
     const me = panes?.[i]
     if (!me || !path) return undefined
-    const source = me.virtual && me.results ? me.results : (me.listing?.entries ?? [])
-    return source.find((e) => e.path === path)
+    // the visible list first: folders inside an archive only exist there (they are synthesised)
+    return (
+      paneEntries(me).find((e) => e.path === path) ??
+      me.results?.find((e) => e.path === path) ??
+      me.listing?.entries.find((e) => e.path === path)
+    )
   }
 
   const copyText = async (text: string) => {
@@ -2350,6 +2400,7 @@ export default function App() {
         virtual: null,
         results: null,
         archive: null,
+        archiveDir: '',
         preview: null
       })
     })
@@ -3437,10 +3488,13 @@ export default function App() {
         }
 
     // The two direct extract layouts sit at the top level: a right-click on an archive is a
-    // request to unpack it, not to open a dialog that asks the same question again.
+    // request to unpack it, not to open a dialog that asks the same question again. «Browse
+    // archive» leads them: with «Gallery» double-click the preview only lists the entries, so
+    // this row is the one place that actually enters the archive.
     const extractQuick: MenuItem[] =
       prefs.archiveEnabled && !remoteHere && !me.archive && entry && !entry.dir && isArchiveName(entry.name)
         ? [
+            { id: 'archive', label: t('مرور آرشیو'), icon: <ArchiveOpenIcon /> },
             { id: 'extractSmart', label: t('استخراج هوشمند'), icon: <ArchiveOpenIcon /> },
             {
               id: 'extractFolder',
@@ -3805,13 +3859,7 @@ export default function App() {
     const me = panes?.[i]
     if (!me) return []
     const s = sortOf(i)
-    return orderEntries(
-      me.virtual && me.results ? me.results : (me.listing?.entries ?? []),
-      s.key,
-      s.asc,
-      me.filter,
-      prefs.foldersFirst
-    )
+    return orderEntries(paneEntries(me), s.key, s.asc, me.filter, prefs.foldersFirst)
   }
 
   const imagesOf = (i: number) => sourceOf(i).filter((e) => !e.dir && isImage(e.ext))
@@ -3840,7 +3888,7 @@ export default function App() {
   }
 
   const exitVirtual = (i: number) =>
-    setPanes((p) => p && patch(p, i, { virtual: null, results: null, archive: null, sel: [] }))
+    setPanes((p) => p && patch(p, i, { virtual: null, results: null, archive: null, archiveDir: '', sel: [] }))
 
   const openRename = (i: number) => {
     if (!panes) return
@@ -3857,11 +3905,10 @@ export default function App() {
   const visibleOf = (i: number) => {
     const pane = panes?.[i]
     if (!pane) return []
-    const source = pane.virtual && pane.results ? pane.results : (pane.listing?.entries ?? [])
     // must match Pane exactly (pins, labels, ratings): the keyboard cursor indexes into this list
     const s = sortOf(i)
     return orderEntries(
-      source,
+      paneEntries(pane),
       s.key,
       s.asc,
       pane.filter,
@@ -4634,6 +4681,14 @@ export default function App() {
       csvEditor={prefs.csvEditor}
       theme={theme}
       onOpen={(p) => openExternal(p)}
+      archiveEnabled={prefs.archiveEnabled}
+      // the panel belongs to the active pane, so «Browse archive» replaces that pane's listing
+      // and closes the preview — otherwise it would sit empty on the archive's own entry
+      onBrowseArchive={(p) => {
+        setPreviewOn(false)
+        setPreviewPath(null)
+        void openArchive(active, p)
+      }}
       onClose={() => setPreviewOn(false)}
       onNote={setNote}
     />
@@ -5052,6 +5107,7 @@ export default function App() {
             onUp={() => up(i)}
             onRefresh={() => void load(i, tabOf(pane))}
             onOpen={(path) => openEntry(i, path)}
+            onArchiveDir={(inner) => openArchiveDir(i, inner)}
             onCursor={(path) => {
               // the highlight goes away, the cursor stays: the next arrow continues from here
               navAnchor.current = path ?? ''

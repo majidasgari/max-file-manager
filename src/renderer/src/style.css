@@ -1083,6 +1083,33 @@ input {
   background: var(--panel-3);
   color: var(--text);
 }
+/* everything after this point is inside the archive, not a real folder */
+.crumb-archive {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 1px;
+  margin-inline-start: 2px;
+  padding-inline-start: 5px;
+  border-inline-start: 1px dashed var(--line);
+}
+.crumb-archive > svg {
+  flex: none;
+  color: var(--accent);
+  opacity: 0.85;
+}
+.crumb.archive,
+.crumb.in-archive {
+  color: var(--accent);
+}
+.crumb.archive {
+  font-weight: 600;
+}
+.crumb.archive:hover,
+.crumb.in-archive:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
 .filter {
   display: flex;
   align-items: center;

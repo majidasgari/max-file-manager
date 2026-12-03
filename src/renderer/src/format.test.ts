@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { setLang } from './i18n.ts'
 import test from 'node:test'
-import {clock, seekTarget, errText, childPathIn, defaultSubtitleTrack, thumbUrl, audioTargets, baseName, cleanMarkNames, crumbs, dirOf, enabledOfficeKind, extOfPath, groupEntries, isAbsolutePath, isIgnoredName, isNavigablePath, isRemotePath, fa, fileUri, fmtDate, fmtSize, groupLabel, joinPath, kindOf, matchCustomCommand, mediaUrl, menuTargets, modeString, navIndex, officeKindOf, openAction, opensInEditor, orderEntries, parsePlaylist, isPlaylistName, archiveBrowseAllowed, archiveStemName, isZipName, normalizePath, permLevel, permMode, planRename, reorderItem, sidewaysMove, sortEntries, terminalDir, toJalali, typeLabel, downloadUrl} from './format.ts'
+import {clock, seekTarget, errText, childPathIn, defaultSubtitleTrack, thumbUrl, audioTargets, baseName, cleanMarkNames, crumbs, dirOf, enabledOfficeKind, extOfPath, groupEntries, isAbsolutePath, isIgnoredName, isNavigablePath, isRemotePath, fa, fileUri, fmtDate, fmtSize, groupLabel, joinPath, kindOf, matchCustomCommand, mediaUrl, menuTargets, modeString, navIndex, officeKindOf, openAction, opensInEditor, orderEntries, parsePlaylist, isPlaylistName, archiveBrowseAllowed, archiveStemName, isZipName, normalizePath, permLevel, permMode, planRename, reorderItem, sidewaysMove, sortEntries, terminalDir, toJalali, typeLabel, downloadUrl, archiveChildren, paneEntries} from './format.ts'
 
 type Entry = {
   name: string
@@ -422,9 +422,16 @@ test('openAction: the «Run» preference beats the HTML preview and the built-in
   // a document in «Gallery» mode gets its own window: the in-pane editor would cover the manager
   assert.equal(openAction(e('notes.md', false, 10, 0, 'md'), 'gallery'), 'editorWindow')
   assert.equal(openAction(e('LICENSE', false, 10, 0, ''), 'gallery'), 'editorWindow')
-  // …and an archive in that same mode is a thing to look inside: the preview panel, not the reader
-  assert.equal(openAction(e('bundle.zip', false, 10, 0, 'zip'), 'gallery'), 'preview')
-  assert.equal(openAction(e('bundle.tar.gz', false, 10, 0, 'gz'), 'gallery'), 'preview')
+  // …and an archive in that same mode is a thing to look inside: the reader, not a preview that
+  // leaves the user one click short of the files (a 17 MB ZIP was the report)
+  assert.equal(openAction(e('bundle.zip', false, 10, 0, 'zip'), 'gallery'), 'archive')
+  assert.equal(openAction(e('bundle.tar.gz', false, 10, 0, 'gz'), 'gallery'), 'archive')
+  // past the browse limit, Gallery is the only mode that still reads it in the preview panel
+  const huge = 200 * 1024 * 1024
+  assert.equal(
+    openAction(e('bundle.zip', false, huge, 0, 'zip'), 'gallery', { archiveZipMaxMB: 100 }),
+    'preview'
+  )
   // a chosen app and the archive engine being off still win over the gallery mode
   assert.equal(openAction(e('notes.md', false, 10, 0, 'md'), 'gallery', { hasDefaultApp: true }), 'external')
   assert.equal(openAction(e('bundle.zip', false, 10, 0, 'zip'), 'gallery', { archive: false }), 'external')
@@ -465,6 +472,89 @@ test('archive browsing is opt-in and the ZIP size cap only affects double-click'
   assert.equal(archiveBrowseAllowed('a.zip', 100 * mb + 1, 100), false)
   assert.equal(archiveBrowseAllowed('a.tar', 10_000 * mb, 1), true)
   assert.equal(archiveBrowseAllowed('a.zip', 100 * mb, 0), true)
+})
+
+test('archive folders: a flat member list becomes one level at a time', () => {
+  const a = '/x/SecureVault.zip'
+  const p = (inner: string): Entry => ({
+    // the archive listing names a member by its whole path inside the archive
+    name: inner,
+    path: a + '!' + inner,
+    dir: false,
+    size: 1,
+    mtime: 0,
+    ext: inner.slice(inner.lastIndexOf('.') + 1)
+  })
+  const members: Entry[] = [
+    p('SecureVault/meta.sqlite'),
+    p('SecureVault/files/00/a.enc'),
+    p('SecureVault/files/00/b.enc'),
+    p('SecureVault/files/01/c.enc'),
+    p('SecureVault2/not-mine.txt'),
+    p('top.txt'),
+    // a writer that does store directories explicitly: it keeps its own mtime
+    {
+      name: 'empty',
+      path: a + '!SecureVault/empty',
+      dir: true,
+      size: 0,
+      mtime: 1234,
+      ext: ''
+    }
+  ]
+  const root = archiveChildren(members, a, '').map((x) => [x.name, x.dir] as const)
+  assert.deepEqual(root.sort(), [
+    ['SecureVault', true],
+    ['SecureVault2', true],
+    ['top.txt', false]
+  ])
+  // a folder with no directory entry of its own still gets a row, dated by what is under it
+  const files: Entry[] = [
+    { ...p('SecureVault/files/00/a.enc'), mtime: 500 },
+    { ...p('SecureVault/files/00/b.enc'), mtime: 900 }
+  ]
+  const inside = archiveChildren(files, a, 'SecureVault')
+  assert.deepEqual(
+    inside.map((x) => [x.name, x.dir, x.path]),
+    [['files', true, a + '!SecureVault/files']]
+  )
+  assert.equal(inside[0].mtime, 900, 'a synthesised folder carries the newest date under it')
+  // a row never repeats the folder it is in: the member path stays on `path`, not on `name`
+  assert.deepEqual(
+    archiveChildren(members, a, 'SecureVault')
+      .map((x) => x.name)
+      .sort(),
+    ['empty', 'files', 'meta.sqlite']
+  )
+  // the deepest level shows the files themselves and nothing from a sibling
+  const leaf = archiveChildren(members, a, 'SecureVault/files/00').map((x) => x.name).sort()
+  assert.deepEqual(leaf, ['a.enc', 'b.enc'])
+  // the explicit directory entry wins over a synthesised one
+  const withEmpty = archiveChildren(members, a, 'SecureVault').find((x) => x.name === 'empty')
+  assert.equal(withEmpty?.mtime, 1234)
+  // a prefix never leaks across archives with a similar name, and an empty folder is empty
+  assert.equal(archiveChildren(members, a, 'SecureVault/files/02').length, 0)
+})
+
+test('paneEntries: an archive view is narrowed to the open folder', () => {
+  const archive = '/x/a.zip'
+  const entries: Entry[] = [
+    { name: 'e.txt', path: archive + '!d/e.txt', dir: false, size: 1, mtime: 0, ext: 'txt' }
+  ]
+  const base = { virtual: { kind: 'archive' }, results: entries, listing: null, archive, archiveDir: '' }
+  assert.deepEqual(
+    paneEntries(base).map((x) => x.name),
+    ['d']
+  )
+  assert.deepEqual(
+    paneEntries({ ...base, archiveDir: 'd' }).map((x) => x.name),
+    ['e.txt']
+  )
+  // a flat view keeps the whole list
+  assert.equal(paneEntries({ ...base, virtual: { kind: 'flat' }, archiveDir: 'd' }).length, 1)
+  // an ordinary folder ignores the archive fields entirely
+  const listing = { entries: [{ name: 'f', path: '/f', dir: false, size: 0, mtime: 0, ext: '' }] }
+  assert.equal(paneEntries({ virtual: null, results: null, listing, archive: null }).length, 1)
 })
 
 test('parsePlaylist reads local tracks and skips the rest', () => {

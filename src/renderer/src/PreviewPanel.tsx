@@ -45,6 +45,10 @@ type Props = {
   csvEditor?: boolean
   /** effective theme for the embedded editors */
   theme?: 'dark' | 'light'
+  /** the archive engine is on, so a ZIP gets a «Browse archive» row next to «Open» */
+  archiveEnabled?: boolean
+  /** open the archive in the pane instead of handing it to the desktop app */
+  onBrowseArchive?(path: string): void
 }
 
 const MAX_INLINE_IMAGE = 8_000_000
@@ -63,6 +67,8 @@ export function PreviewPanel({
   officeEditor,
   odfEditor,
   csvEditor,
+  archiveEnabled,
+  onBrowseArchive,
   theme = 'dark'
 }: Props) {
   const [rawData, setData] = useState<Preview | null>(null)
@@ -420,9 +426,16 @@ export function PreviewPanel({
               {data?.capped && <span className="dim">{t(t('نمایش بریده شد'))}</span>}
             </div>
             {!entry.dir && (
-              <button className="btn" onClick={() => onOpen(entry.path)}>
-                {t('باز کردن')}
-              </button>
+              <>
+                {archiveEnabled && data?.kind === 'archive' && onBrowseArchive && (
+                  <button className="btn" onClick={() => onBrowseArchive(entry.path)}>
+                    {t('مرور آرشیو')}
+                  </button>
+                )}
+                <button className="btn" onClick={() => onOpen(entry.path)}>
+                  {t('باز کردن')}
+                </button>
+              </>
             )}
           </div>
         </>
