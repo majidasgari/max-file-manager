@@ -32,6 +32,12 @@ type Props = {
   fullscreen?: boolean
   /** standalone windows hide their controls on their own instead of keeping them under the pointer */
   autoHide?: boolean
+  /**
+   * Start on its own once the stream is ready. The player window is opened by an explicit
+   * double-click, so it behaves like the music window (which starts its playlist right away);
+   * the side preview never sets this, because selecting a file is not a request to play it.
+   */
+  autoPlay?: boolean
 }
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3]
@@ -66,7 +72,8 @@ export function VideoPlayer({
   onExternal,
   onFullscreen,
   fullscreen = false,
-  autoHide = false
+  autoHide = false,
+  autoPlay = false
 }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const shellRef = useRef<HTMLDivElement>(null)
@@ -91,6 +98,8 @@ export function VideoPlayer({
   const [urls, setUrls] = useState<string[]>([])
   const madeUrls = useRef<Set<string>>(new Set())
   const pending = useRef(0)
+  /** the `src` autoplay already ran for; a swapped file in the same window starts again */
+  const autoStarted = useRef('')
 
   useEffect(() => {
     const video = videoRef.current
@@ -100,6 +109,17 @@ export function VideoPlayer({
     video.playbackRate = rate
     video.loop = loop
   }, [volume, muted, rate, loop])
+
+  // `play()` starts the stream as soon as enough data arrives. A refusal (Chromium can still hold
+  // sound back from a window it did not see a gesture in) is not a playback error: the big play
+  // button stays and the first click starts it, so the rejection is deliberately swallowed.
+  useEffect(() => {
+    if (!autoPlay) return
+    const video = videoRef.current
+    if (!video || autoStarted.current === src) return
+    autoStarted.current = src
+    void video.play().catch(() => undefined)
+  }, [autoPlay, src])
 
   // Closing the standalone video window must also stop the same file if the preview pane was
   // playing it: that <video> is a separate element in this window and would keep going.

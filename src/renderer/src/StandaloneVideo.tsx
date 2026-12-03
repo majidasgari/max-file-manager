@@ -179,6 +179,7 @@ export function StandaloneVideo({ path }: { path: string }) {
               onFullscreen={toggleFull}
               fullscreen={full}
               autoHide
+              autoPlay
             />
           ) : player?.kind === 'preparing' ? (
             <div className="vx-state">
