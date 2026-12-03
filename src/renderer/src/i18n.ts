@@ -1287,6 +1287,10 @@ const EN: Record<string, string> = {
   'تغییرات این فایل ذخیره نشده است. پیش از بستن ذخیره شود؟':
     'This file has unsaved changes. Save it before closing?',
   'کتاب الکترونیکی': 'E-books',
+  'ویرایشگرهای توکار': 'Built-in editors',
+  'باز کردن در همان پنجره': 'Open in this window',
+  'همهٔ نمایشگرها و ویرایشگرها (PDF، متن و Markdown، آفیس، ODF، کد، EPUB، ویدئو و موسیقی) در پنل کنارِ همان پنجره باز می‌شوند، نه در پنجرهٔ جداگانه':
+    'Every viewer and editor (PDF, text and Markdown, Office, ODF, code, EPUB, video and music) opens in the side panel of this window instead of its own window',
   'خوانندهٔ EPUB (Foliate)': 'EPUB reader (Foliate)',
   'دوبار کلیک روی فایل‌های epub یک پنجرهٔ خواندن با فهرست فصل‌ها، پیمایش صفحه و نوار پیشرفت باز می‌کند؛ محتوای اسکریپتی کتاب اجرا نمی‌شود':
     'Double-clicking an epub opens a reader window with the table of contents, page navigation and a progress bar; scripted book content is never executed',
@@ -1295,6 +1299,7 @@ const EN: Record<string, string> = {
   'صفحهٔ قبل': 'Previous page',
   'صفحهٔ بعد': 'Next page',
   'پیشرفت مطالعه': 'Reading progress',
+  'بازگشت به فهرست': 'Back to the file list',
   'این کتاب باز نشد': 'This book could not be opened',
   'این کتاب فهرست ندارد': 'This book has no table of contents',
   'ویرایشگر بصری': 'Visual editor',

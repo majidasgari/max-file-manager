@@ -2,6 +2,7 @@ import { t } from './i18n.ts'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { useStandalonePrefs } from './Standalone'
 import { WindowButtons } from './WindowButtons'
+import { ChevronLeftIcon, ChevronRightIcon } from './Icons'
 import { baseName, extOfPath, officeKindOf } from './format.ts'
 import type { OfficeEditorHandle } from './OfficeEditor'
 
@@ -13,7 +14,16 @@ const OfficeEditor = lazy(() =>
  * The optional office window. It owns the save button and the unsaved badge; the editor inside
  * writes the edited package back over the same file (main keeps one `.mfm-backup`).
  */
-export function StandaloneOffice({ path }: { path: string }) {
+export function StandaloneOffice({
+  path,
+  docked = false,
+  onClose
+}: {
+  path: string
+  /** sit in the main window's side panel instead of owning a window */
+  docked?: boolean
+  onClose?: () => void
+}) {
   const prefs = useStandalonePrefs()
   const [dirty, setDirty] = useState(false)
   const [note, setNote] = useState('')
@@ -49,7 +59,7 @@ export function StandaloneOffice({ path }: { path: string }) {
       : prefs.theme
 
   return (
-    <div className="officewin">
+    <div className={'officewin' + (docked ? ' docked' : '')}>
       <div className="gallery-head">
         <span className="gallery-name" dir="auto">
           {baseName(path)}
@@ -60,7 +70,12 @@ export function StandaloneOffice({ path }: { path: string }) {
         <button className="btn" onClick={() => void editor.current?.save()}>
           {t('ذخیره')}
         </button>
-        {prefs.titlebar === 'app' && (
+        {docked && (
+          <button className="tb" title={t('بازگشت به فهرست')} onClick={() => onClose?.()}>
+            {document.documentElement.dir === 'rtl' ? <ChevronRightIcon /> : <ChevronLeftIcon />}
+          </button>
+        )}
+        {!docked && prefs.titlebar === 'app' && (
           <WindowButtons
             theme={prefs.titlebarButtons}
             side={prefs.titlebarSide}

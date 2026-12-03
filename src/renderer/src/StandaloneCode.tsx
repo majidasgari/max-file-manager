@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from './api'
 import { useStandalonePrefs } from './Standalone'
 import { WindowButtons } from './WindowButtons'
+import { ChevronLeftIcon, ChevronRightIcon } from './Icons'
 import { baseName, codeLanguageOf } from './format.ts'
 import { CodeEditor, type CodeEditorHandle } from './CodeEditor'
 
@@ -10,7 +11,16 @@ import { CodeEditor, type CodeEditorHandle } from './CodeEditor'
  * The optional code window (Monaco). It owns the save button, the unsaved badge and the
  * close-confirmation, exactly like the PDF window: the editor inside only owns the buffer.
  */
-export function StandaloneCode({ path }: { path: string }) {
+export function StandaloneCode({
+  path,
+  docked = false,
+  onClose
+}: {
+  path: string
+  /** sit in the main window's side panel instead of owning a window */
+  docked?: boolean
+  onClose?: () => void
+}) {
   const prefs = useStandalonePrefs()
   const [dirty, setDirty] = useState(false)
   const [note, setNote] = useState('')
@@ -27,17 +37,22 @@ export function StandaloneCode({ path }: { path: string }) {
   }, [note])
 
   useEffect(() => {
-    void api.window.setCloseGuard(dirty)
-  }, [dirty])
+    if (!docked) void api.window.setCloseGuard(dirty)
+  }, [dirty, docked])
 
-  useEffect(
-    () =>
-      api.window.onCloseRequest(() => {
-        if (dirtyRef.current) setAskClose(true)
-        else void api.window.forceClose()
-      }),
-    []
-  )
+  useEffect(() => {
+    if (docked) return
+    return api.window.onCloseRequest(() => {
+      if (dirtyRef.current) setAskClose(true)
+      else void api.window.forceClose()
+    })
+  }, [docked])
+
+  /** closing means «hide the panel» when docked, «close this window» otherwise */
+  const close = (): void => {
+    if (docked) onClose?.()
+    else void api.window.forceClose()
+  }
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -75,11 +90,11 @@ export function StandaloneCode({ path }: { path: string }) {
     setSaving(true)
     const ok = await editor.current?.save()
     setSaving(false)
-    if (ok) void api.window.forceClose()
+    if (ok) close()
   }
 
   return (
-    <div className="codewin">
+    <div className={'codewin' + (docked ? ' docked' : '')}>
       <div className="gallery-head">
         <span className="gallery-name" dir="auto">
           {baseName(path)}
@@ -91,7 +106,12 @@ export function StandaloneCode({ path }: { path: string }) {
         <button className="btn" disabled={!dirty} onClick={() => void editor.current?.save()}>
           {t('ذخیره')}
         </button>
-        {prefs.titlebar === 'app' && (
+        {docked && (
+          <button className="tb" title={t('بازگشت به فهرست')} onClick={close}>
+            {document.documentElement.dir === 'rtl' ? <ChevronRightIcon /> : <ChevronLeftIcon />}
+          </button>
+        )}
+        {!docked && prefs.titlebar === 'app' && (
           <WindowButtons
             theme={prefs.titlebarButtons}
             side={prefs.titlebarSide}
@@ -130,7 +150,7 @@ export function StandaloneCode({ path }: { path: string }) {
               <button autoFocus disabled={saving} onClick={() => void saveAndClose()}>
                 {saving ? t('در حال ذخیره…') : t('ذخیره و بستن')}
               </button>
-              <button disabled={saving} onClick={() => void api.window.forceClose()}>
+              <button disabled={saving} onClick={close}>
                 {t('دور انداختن')}
               </button>
               <button disabled={saving} onClick={() => setAskClose(false)}>

@@ -4,6 +4,7 @@ import { PDFViewer, type ViewerConfig } from '@embedpdf/viewer-react'
 import { api } from './api'
 import { useStandalonePrefs } from './Standalone'
 import { WindowButtons } from './WindowButtons'
+import { ChevronLeftIcon, ChevronRightIcon } from './Icons'
 import { baseName } from './format.ts'
 
 type ViewerApi = {
@@ -18,7 +19,16 @@ type ViewerApi = {
  * writes the annotated PDF back over the same file; the viewer's download command is replaced by
  * our save so Ctrl+S never lands in the Downloads folder.
  */
-export function StandalonePdf({ path }: { path: string }) {
+export function StandalonePdf({
+  path,
+  docked = false,
+  onClose
+}: {
+  path: string
+  /** sit in the main window's side panel instead of owning a window */
+  docked?: boolean
+  onClose?: () => void
+}) {
   const prefs = useStandalonePrefs()
   const [bytes, setBytes] = useState<Uint8Array | null>(null)
   const [error, setError] = useState('')
@@ -55,17 +65,22 @@ export function StandalonePdf({ path }: { path: string }) {
   // by cancelling the close with no prompt at all. Instead the main process asks this window when
   // it holds unsaved work, and the dialog below decides between saving, discarding and staying.
   useEffect(() => {
-    void api.window.setCloseGuard(unsaved)
-  }, [unsaved])
+    if (!docked) void api.window.setCloseGuard(unsaved)
+  }, [unsaved, docked])
 
-  useEffect(
-    () =>
-      api.window.onCloseRequest(() => {
-        if (dirty.current) setAskClose(true)
-        else void api.window.forceClose()
-      }),
-    []
-  )
+  useEffect(() => {
+    if (docked) return
+    return api.window.onCloseRequest(() => {
+      if (dirty.current) setAskClose(true)
+      else void api.window.forceClose()
+    })
+  }, [docked])
+
+  /** closing means «hide the panel» when docked, «close this window» otherwise */
+  const close = (): void => {
+    if (docked) onClose?.()
+    else void api.window.forceClose()
+  }
 
   useEffect(() => {
     if (!askClose) return
@@ -107,7 +122,7 @@ export function StandalonePdf({ path }: { path: string }) {
   const saveAndClose = async (): Promise<void> => {
     const id = documentId.current
     if (!id || !(await write(id))) return
-    void api.window.forceClose()
+    close()
   }
 
   const onReady = useMemo(
@@ -146,7 +161,7 @@ export function StandalonePdf({ path }: { path: string }) {
   }, [bytes, prefs?.lang, write])
 
   return (
-    <div className="pdfwin">
+    <div className={'pdfwin' + (docked ? ' docked' : '')}>
       <div className="gallery-head">
         <span className="gallery-name" dir="auto">
           {baseName(path)}
@@ -154,7 +169,12 @@ export function StandalonePdf({ path }: { path: string }) {
         {unsaved && <span className="pill edit">{t('تغییرات ذخیره‌نشده')}</span>}
         {note && <span className="pill">{note}</span>}
         <span className="spacer" />
-        {prefs?.titlebar === 'app' && (
+        {docked && (
+          <button className="tb" title={t('بازگشت به فهرست')} onClick={close}>
+            {document.documentElement.dir === 'rtl' ? <ChevronRightIcon /> : <ChevronLeftIcon />}
+          </button>
+        )}
+        {!docked && prefs?.titlebar === 'app' && (
           <WindowButtons
             theme={prefs.titlebarButtons}
             side={prefs.titlebarSide}
@@ -189,7 +209,7 @@ export function StandalonePdf({ path }: { path: string }) {
               <button autoFocus disabled={saving} onClick={() => void saveAndClose()}>
                 {saving ? t('در حال ذخیره…') : t('ذخیره و بستن')}
               </button>
-              <button disabled={saving} onClick={() => void api.window.forceClose()}>
+              <button disabled={saving} onClick={close}>
                 {t('دور انداختن')}
               </button>
               <button disabled={saving} onClick={() => setAskClose(false)}>

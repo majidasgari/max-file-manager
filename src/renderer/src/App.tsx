@@ -1,5 +1,5 @@
 import { getLang, setLang, subscribeLang, t } from './i18n.ts'
-import { Fragment, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { Fragment, Suspense, lazy, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { api, musicBridge, type ArchiveProgress, type Chrome, type CloudBinding, type CloudView, type DesktopApp, type DirRef, type Drive, type Entry, type FolderMeta, type Job, type RemoteProfile, type SearchProgress, type SyncJob, type SyncMode, type SyncProgress } from './api'
 import { ContextMenu, type MenuAction, type MenuItem } from './ContextMenu'
 import { DrivesPage } from './DrivesPage'
@@ -31,6 +31,16 @@ import {
   type WallpaperFillMode
 } from '../../shared/wallpaper.ts'
 import { PresetsDialog } from './PresetsDialog'
+
+// the document windows double as docked panels: lazy, so a viewer's engine only loads on use
+const DockPdf = lazy(() => import('./StandalonePdf').then((m) => ({ default: m.StandalonePdf })))
+const DockOffice = lazy(() =>
+  import('./StandaloneOffice').then((m) => ({ default: m.StandaloneOffice }))
+)
+const DockCode = lazy(() => import('./StandaloneCode').then((m) => ({ default: m.StandaloneCode })))
+const DockEpub = lazy(() => import('./StandaloneEpub').then((m) => ({ default: m.StandaloneEpub })))
+
+type DockKind = 'pdf' | 'office' | 'code' | 'epub' | 'text' | 'media'
 import { Preferences } from './Preferences'
 import {
   COLUMNS,
@@ -397,6 +407,8 @@ export default function App() {
   } | null>(null)
   const [previewOn, setPreviewOn] = useState(false)
   const [previewPath, setPreviewPath] = useState<string | null>(null)
+  /** a document viewer docked in the side panel (prefs.inlineViewers) instead of its own window */
+  const [dockDoc, setDockDoc] = useState<{ path: string; kind: DockKind; pane: number } | null>(null)
   const [editor, setEditor] = useState<string | null>(null)
   const [editorMax, setEditorMax] = useState(false)
   const [palette, setPalette] = useState<{ id: string; name: string; color: string }[]>([])
@@ -1920,9 +1932,26 @@ export default function App() {
     if (id) void api.cancelArchive(id)
   }
 
+  /**
+   * A document in the pane itself (the inline-viewers preference): the file list of that pane is
+   * replaced by the viewer/editor and its back button returns to the list untouched.
+   */
+  const openDock = (kind: DockKind, p: string, pane = active) => {
+    setDockDoc({ kind, path: p, pane })
+    setGallery(null)
+    setEditor(null)
+    setEditorMax(false)
+    setPreviewOn(false)
+    setPreviewPath(null)
+  }
+
   /** The editor and the gallery are both full-window modes: entering one leaves the other. */
   const openEditor = (p: string) => {
     setGallery(null)
+    if (prefs.inlineViewers) {
+      openDock('text', p)
+      return
+    }
     setEditor(p)
   }
 
@@ -1970,6 +1999,7 @@ export default function App() {
 
   /** The global side preview (works in single and dual layout). */
   const openPreview = (p: string) => {
+    setDockDoc(null)
     setPreviewPath(p)
     setPreviewOn(true)
   }
@@ -2009,10 +2039,18 @@ export default function App() {
       else go(i, e.path)
       return
     }
-    // the optional PDF editor: its own window, annotations saved back into the same file
-    if (prefs.pdfEditor && (e.ext || '').toLowerCase() === 'pdf') {
-      void api.app.openViewer('pdf', e.path)
-      return
+    // the optional PDF editor: its own window, or the pane itself when viewers are inline
+    if ((e.ext || '').toLowerCase() === 'pdf') {
+      if (prefs.inlineViewers) {
+        // without the editor module the built-in read-only PDF view is still a viewer
+        if (prefs.pdfEditor) openDock('pdf', e.path, i)
+        else openDock('media', e.path, i)
+        return
+      }
+      if (prefs.pdfEditor) {
+        void api.app.openViewer('pdf', e.path)
+        return
+      }
     }
     // the optional office/ODF/CSV modules: open in their own window, saved back into the same file
     if (
@@ -2024,18 +2062,27 @@ export default function App() {
         csv: prefs.csvEditor
       })
     ) {
-      void api.app.openViewer('office', e.path)
+      if (prefs.inlineViewers) openDock('office', e.path, i)
+      else void api.app.openViewer('office', e.path)
       return
     }
     // the optional Monaco editor: programming files get their own window as well (remote paths
     // included, since the text IPC already reads and writes them; an archive member cannot)
     if (prefs.codeEditor && !panes?.[i].archive && opensInCode(e)) {
-      void api.app.openViewer('code', e.path)
+      if (prefs.inlineViewers) openDock('code', e.path, i)
+      else void api.app.openViewer('code', e.path)
       return
     }
     // the optional EPUB reader: bytes are read in main, so an archive member cannot be one
     if (prefs.epubReader && !panes?.[i].archive && isEpubName(e.name)) {
-      void api.app.openViewer('epub', e.path)
+      if (prefs.inlineViewers) openDock('epub', e.path, i)
+      else void api.app.openViewer('epub', e.path)
+      return
+    }
+    // inline mode is also an «open» mode: a text/markdown file goes to the built-in editor in
+    // the pane even when the double-click preference is «run» or «preview»
+    if (prefs.inlineViewers && !panes?.[i].archive && opensInEditor(e)) {
+      openEditor(e.path)
       return
     }
     // thumbnail („gallery") view opens the viewer/editor in its own window, so the file manager
@@ -2045,7 +2092,18 @@ export default function App() {
       return
     }
     if (viewOf(i) === 'grid' && opensInEditor(e)) {
-      void api.app.openViewer('editor', e.path)
+      if (prefs.inlineViewers) openEditor(e.path)
+      else void api.app.openViewer('editor', e.path)
+      return
+    }
+    // inline viewers keep audio and video in the side panel as well
+    if (
+      prefs.inlineViewers &&
+      !panes?.[i].archive &&
+      !panes?.[i].virtual &&
+      (isAudioFile(e.path) || isVideo(e.ext))
+    ) {
+      openDock('media', e.path, i)
       return
     }
     // with the player on, a media double-click belongs to the player window, never to the preview
@@ -2083,7 +2141,8 @@ export default function App() {
       // its own window, like the «Open in a new window» row: the panel must not keep the file too
       setPreviewOn(false)
       setPreviewPath(null)
-      void api.app.openViewer('editor', e.path)
+      if (prefs.inlineViewers) openEditor(e.path)
+      else void api.app.openViewer('editor', e.path)
     }
     else if (action === 'playlist') void openPlaylistFile(e.path)
     else openExternal(e.path)
@@ -3982,6 +4041,65 @@ export default function App() {
   }
 
   /**
+   * With the side preview open, the arrows keep walking the file list even when the focus is on a
+   * preview control (the video player, the PDF canvas, an audio element). Those components handle
+   * arrows for themselves; in the file manager the same keys mean «next/previous file», and the
+   * capture phase runs before their handlers. A text field still keeps its own arrows.
+   */
+  useEffect(() => {
+    if (!previewOn || dockDoc) return
+    const onNav = (ev: KeyboardEvent): void => {
+      const el = ev.target as HTMLElement | null
+      const typing =
+        !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)
+      if (typing || ev.ctrlKey || ev.metaKey || ev.altKey) return
+      if (
+        editor ||
+        gallery ||
+        menu ||
+        columnMenu ||
+        marksMenu ||
+        markRowMenu ||
+        cloudRowMenu ||
+        sortMenu ||
+        settingsOpen ||
+        openWith ||
+        propsFor ||
+        breakdownFor ||
+        confirmAsk ||
+        syncOpen ||
+        drivesPageOpen
+      )
+        return
+      const straight: Record<string, NavMove> = {
+        ArrowUp: 'up',
+        ArrowDown: 'down',
+        PageUp: 'pageUp',
+        PageDown: 'pageDown',
+        Home: 'first',
+        End: 'last'
+      }
+      let move = straight[ev.key]
+      if (
+        !move &&
+        (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') &&
+        viewOf(active) !== 'list'
+      ) {
+        move = sidewaysMove(ev.key, document.documentElement.dir === 'rtl')
+      }
+      if (!move) return
+      ev.preventDefault()
+      ev.stopPropagation()
+      typedBuf.current = ''
+      moveSel(move, ev.shiftKey)
+    }
+    window.addEventListener('keydown', onNav, true)
+    return () => window.removeEventListener('keydown', onNav, true)
+    // the closure reads the current pane/preview state; re-registering is cheaper than stale keys
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [previewOn, dockDoc, active, panes])
+
+  /**
    * Open the sync workspace for the two panes. The pill's direction is written into prefs so the
    * next open (and the saved job) starts from the same choice; the workspace still owns the run.
    */
@@ -4375,6 +4493,14 @@ export default function App() {
         return
       }
       // a modal owns the keyboard: deleting behind the properties sheet would be invisible
+      // an inline viewer owns the pane: file shortcuts must not act on the list hidden behind it
+      if (dockDoc) {
+        if (ev.key === 'Escape' && !typing) {
+          ev.preventDefault()
+          setDockDoc(null)
+        }
+        return
+      }
       if (editor || gallery || menu || columnMenu || marksMenu || markRowMenu || cloudRowMenu || sortMenu || settingsOpen || openWith || propsFor || breakdownFor || confirmAsk || syncOpen) return
       // the drives page owns its own controls; file-manager shortcuts must not operate on a pane
       // that is currently hidden behind it.
@@ -4685,6 +4811,50 @@ export default function App() {
     prefs.layout === 'dual' && !sideOpen && panes.some((p) => p.tabs.length > 1)
   // vertical tabs are a single-pane arrangement: in dual layout each pane keeps its own strip
   const tabsInSidebar = prefs.tabsVertical && prefs.layout === 'single'
+  const dockContent = dockDoc ? (
+    <Suspense fallback={<div className="preview-empty">{t('در حال بارگذاری…')}</div>}>
+      {dockDoc.kind === 'pdf' ? (
+        <DockPdf path={dockDoc.path} docked onClose={() => setDockDoc(null)} />
+      ) : dockDoc.kind === 'office' ? (
+        <DockOffice path={dockDoc.path} docked onClose={() => setDockDoc(null)} />
+      ) : dockDoc.kind === 'code' ? (
+        <DockCode path={dockDoc.path} docked onClose={() => setDockDoc(null)} />
+      ) : dockDoc.kind === 'epub' ? (
+        <DockEpub path={dockDoc.path} docked onClose={() => setDockDoc(null)} />
+      ) : dockDoc.kind === 'media' ? (
+        <PreviewPanel
+          entry={entryOf(dockDoc.pane, dockDoc.path) ?? null}
+          maxKB={prefs.previewMaxKB}
+          pdfEditor={prefs.pdfEditor}
+          officeEditor={prefs.officeEditor}
+          odfEditor={prefs.odfEditor}
+          csvEditor={prefs.csvEditor}
+          theme={theme}
+          onOpen={(p) => openExternal(p)}
+          archiveEnabled={prefs.archiveEnabled}
+          onBrowseArchive={(p) => {
+            setDockDoc(null)
+            void openArchive(dockDoc.pane, p)
+          }}
+          onClose={() => setDockDoc(null)}
+          onNote={setNote}
+        />
+      ) : (
+        <Editor
+          key="editor-inline"
+          path={dockDoc.path}
+          theme={theme}
+          docked
+          onClose={() => setDockDoc(null)}
+          onNote={setNote}
+          onSaved={() => void load(dockDoc.pane, tabOf(panes![dockDoc.pane]))}
+          pdfSplit={prefs.pdfSplit}
+          onPdfSplit={(share) => updatePrefs({ pdfSplit: share })}
+        />
+      )}
+    </Suspense>
+  ) : null
+
   const sideContent = editor && !editorMax ? (
     <Editor
       key="editor-dock"
@@ -5105,7 +5275,12 @@ export default function App() {
               }
             : undefined
 
-          const paneEl = (
+          const paneEl =
+            dockDoc?.pane === i ? (
+              <div key={i} className="pane pane-inline" style={paneFlexStyle}>
+                {dockContent}
+              </div>
+            ) : (
           <Pane
             key={i}
             index={i}
@@ -5238,7 +5413,7 @@ export default function App() {
           />
           )
           const renderedPane =
-            prefs.paneTree && prefs.layout === 'dual' ? (
+            prefs.paneTree && prefs.layout === 'dual' && dockDoc?.pane !== i ? (
               <div className="pane-with-tree" key={'wrap' + i} style={paneFlexStyle}>
                 <PaneTree path={tabOf(pane)} showHidden={hidden} onNav={(d) => go(i, d)} />
                 {paneEl}

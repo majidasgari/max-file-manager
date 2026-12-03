@@ -1587,6 +1587,12 @@ export function Preferences({
 
           {page === 'media' && (
             <>
+              <div className="pref-group">{t('ویرایشگرهای توکار')}</div>
+              {row(
+                t('باز کردن در همان پنجره'),
+                t('همهٔ نمایشگرها و ویرایشگرها (PDF، متن و Markdown، آفیس، ODF، کد، EPUB، ویدئو و موسیقی) در پنل کنارِ همان پنجره باز می‌شوند، نه در پنجرهٔ جداگانه'),
+                check(prefs.inlineViewers, 'inlineViewers')
+              )}
               <div className="pref-group">{t('PDF')}</div>
               {row(
                 t('ویرایشگر PDF (EmbedPDF)'),

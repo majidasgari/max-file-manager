@@ -88,6 +88,8 @@ export type Prefs = {
   codeEditor: boolean
   /** the optional foliate EPUB reader (its own window) */
   epubReader: boolean
+  /** open every document viewer/editor inside the file manager window instead of its own */
+  inlineViewers: boolean
   columns: ColId[]
   /** pixel width per optional column; a missing entry uses the built-in width */
   colWidths: Record<string, number>
@@ -357,6 +359,7 @@ export const DEFAULTS: Prefs = {
   csvEditor: false,
   codeEditor: false,
   epubReader: false,
+  inlineViewers: false,
   columns: ['type', 'size', 'date'],
   colWidths: {},
   gridMeta: ['size'],
@@ -736,6 +739,7 @@ export function mergePrefs(
     csvEditor: p.csvEditor === true,
     codeEditor: p.codeEditor === true,
     epubReader: p.epubReader === true,
+    inlineViewers: p.inlineViewers === true,
     pdfSplit:
       typeof p.pdfSplit === 'number' && Number.isFinite(p.pdfSplit)
         ? Math.min(0.8, Math.max(0.25, p.pdfSplit))

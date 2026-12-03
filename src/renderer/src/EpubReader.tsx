@@ -35,6 +35,9 @@ type Props = {
   titlebar: 'app' | 'system'
   titlebarButtons: 'default' | 'mcmojave' | 'windows' | 'minimal'
   titlebarSide: 'left' | 'right'
+  /** sit in the main window's side panel instead of owning a window */
+  docked?: boolean
+  onClose?: () => void
 }
 
 /** A metadata value may be a string or a language map; show the first sensible line. */
@@ -64,7 +67,7 @@ const css = `
  * a File; the library loads each section from a blob: iframe, and the CSP plus a script-less
  * sandbox keep scripted EPUB content inert.
  */
-export function EpubReader({ path, titlebar, titlebarButtons, titlebarSide }: Props) {
+export function EpubReader({ path, titlebar, titlebarButtons, titlebarSide, docked, onClose }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<FoliateView | null>(null)
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
@@ -193,7 +196,7 @@ export function EpubReader({ path, titlebar, titlebarButtons, titlebarSide }: Pr
     ))
 
   return (
-    <div className="epubwin">
+    <div className={'epubwin' + (docked ? ' docked' : '')}>
       <div className="gallery-head">
         <button
           className={'tb' + (tocOpen ? ' on' : '')}
@@ -236,7 +239,12 @@ export function EpubReader({ path, titlebar, titlebarButtons, titlebarSide }: Pr
           onChange={(e) => void view.current?.goToFraction(Number(e.target.value))}
         />
         <span className="pill epub-percent">{fa(Math.round(fraction * 100))}٪</span>
-        {titlebar === 'app' && (
+        {docked && (
+          <button className="tb" title={t('بازگشت به فهرست')} onClick={() => onClose?.()}>
+            {document.documentElement.dir === 'rtl' ? <ChevronRightIcon /> : <ChevronLeftIcon />}
+          </button>
+        )}
+        {!docked && titlebar === 'app' && (
           <WindowButtons
             theme={titlebarButtons}
             side={titlebarSide}
