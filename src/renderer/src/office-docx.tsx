@@ -3,8 +3,7 @@ import { setHarfBuzzWasmUrl } from '@docx-editor.dev/core/layout'
 import wasm from '@docx-editor.dev/core/harfbuzz.wasm?url'
 import { DocxEditor, type DocxEditorRef } from '@docx-editor.dev/react'
 import { packagedFonts } from '@docx-editor.dev/fonts'
-import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
-import { installDocxRtlFix } from './docx-rtl'
+import { forwardRef, useImperativeHandle, useRef } from 'react'
 import { baseName } from './format.ts'
 import { saveOffice, type OfficeDocHandle, type OfficeDocProps } from './office-shared'
 
@@ -20,15 +19,8 @@ export default forwardRef<OfficeDocHandle, OfficeDocProps>(function OfficeDocx(
   ref
 ) {
   const editor = useRef<DocxEditorRef>(null)
-  const host = useRef<HTMLDivElement>(null)
   /** the package revision the file on disk holds; a later one means unsaved edits */
   const saved = useRef<number | null>(null)
-
-  // keep Persian/Arabic word spacing and right-to-left line order after every re-layout
-  useEffect(() => {
-    const root = host.current
-    return root ? installDocxRtlFix(root) : undefined
-  }, [])
 
   const save = async (): Promise<boolean> => {
     try {
@@ -53,30 +45,28 @@ export default forwardRef<OfficeDocHandle, OfficeDocProps>(function OfficeDocx(
   useImperativeHandle(ref, () => ({ save }), [path])
 
   return (
-    <div ref={host} className="office-fill office-docx-host">
-      <DocxEditor
-        ref={editor}
-        document={bytes}
-        mode={readOnly ? 'view' : 'edit'}
-        chrome={!readOnly}
-        colorMode={theme}
-        className="office-fill"
-        title={baseName(path)}
-        fonts={fonts}
-        onReady={(instance) => {
-          saved.current = instance.getDocumentHandle()?.revision ?? 0
-        }}
-        // a load/refresh resets the baseline; a real edit increments the package revision
-        onChange={(change) => {
-          if (change.source) {
-            saved.current = change.revision
-            onDirty(false)
-            return
-          }
-          onDirty(change.revision !== saved.current)
-        }}
-        onSave={() => void save()}
-      />
-    </div>
+    <DocxEditor
+      ref={editor}
+      document={bytes}
+      mode={readOnly ? 'view' : 'edit'}
+      chrome={!readOnly}
+      colorMode={theme}
+      className="office-fill"
+      title={baseName(path)}
+      fonts={fonts}
+      onReady={(instance) => {
+        saved.current = instance.getDocumentHandle()?.revision ?? 0
+      }}
+      // a load/refresh resets the baseline; a real edit increments the package revision
+      onChange={(change) => {
+        if (change.source) {
+          saved.current = change.revision
+          onDirty(false)
+          return
+        }
+        onDirty(change.revision !== saved.current)
+      }}
+      onSave={() => void save()}
+    />
   )
 })
