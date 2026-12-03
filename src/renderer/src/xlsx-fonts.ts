@@ -8,7 +8,6 @@
  * families are read; the packaged substitutes still cover the rest.
  */
 import { loadSubstituteFonts } from '@xlsx-editor.dev/core/editor'
-import { DEFAULT_FALLBACK_FAMILY, FONT_SUBSTITUTES } from '@xlsx-editor.dev/core/layout'
 import type { FontSource } from '@xlsx-editor.dev/core'
 import { api } from './api'
 import { workbookFontNames } from './xlsx-font-core'
@@ -21,11 +20,6 @@ const VARIANTS: readonly { bold: boolean; italic: boolean; weight: number; style
 ]
 
 const cache = new Map<string, FontSource | null>()
-
-/** The face family the engine will actually ask for, given the workbook's family. */
-function targetFamily(family: string): string {
-  return FONT_SUBSTITUTES[family.trim().toLowerCase()]?.[0] ?? DEFAULT_FALLBACK_FAMILY
-}
 
 async function face(
   family: string,
@@ -57,22 +51,15 @@ export async function loadWorkbookFonts(bytes: Uint8Array): Promise<readonly Fon
     out.push(source)
   }
   const names = workbookFontNames(bytes)
-  const known = (family: string): boolean => FONT_SUBSTITUTES[family.trim().toLowerCase()] !== undefined
-  // Unknown families are the ones the substitute table sends to the generic fallback; a
-  // workbook's Persian face (B Nazanin, IRTitr, …) is such a family. Try those first so a
-  // Latin family that shares the fallback (Arial → Liberation Sans) cannot take its slot.
-  const ordered = [...names].sort((a, b) => Number(known(a)) - Number(known(b)))
-  const usedTargets = new Set<string>()
-  for (const family of ordered) {
-    const target = targetFamily(family)
-    if (usedTargets.has(target)) continue
+  // Register each installed face under the family the workbook names. The engine asks for that
+  // family first and only then walks its substitute table, so the system face wins without
+  // stealing another family's substitute (Arial, Helvetica and Segoe UI all share Liberation
+  // Sans; overwriting it would paint one of them with the wrong bytes).
+  for (const family of names) {
     for (const variant of VARIANTS) {
       const source = await face(family, variant.weight, variant.style, variant.bold, variant.italic)
-      // the engine resolves every workbook family to its substitute family, so the system
-      // bytes must be registered under that name to be the face it paints
-      if (source) add({ ...source, family: target })
+      if (source) add(source)
     }
-    if (out.some((source) => source.family === target)) usedTargets.add(target)
   }
   const substitutes = await loadSubstituteFonts()
     .then((r) => r.sources)
