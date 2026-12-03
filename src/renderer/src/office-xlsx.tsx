@@ -1,20 +1,13 @@
 import '@xlsx-editor.dev/core/styles/editor.css'
-import { loadSubstituteFonts } from '@xlsx-editor.dev/core/editor'
 import { setHarfBuzzWasmUrl } from '@xlsx-editor.dev/core/layout'
 import wasm from '@xlsx-editor.dev/core/harfbuzz.wasm?url'
 import { XlsxEditor, type XlsxEditorRef } from '@xlsx-editor.dev/react'
-import { forwardRef, useImperativeHandle, useRef } from 'react'
+import { forwardRef, useCallback, useImperativeHandle, useRef } from 'react'
 import { saveOffice, type OfficeDocHandle, type OfficeDocProps } from './office-shared'
+import { loadWorkbookFonts } from './xlsx-fonts'
 
 // the engine's own `new URL('harfbuzz.wasm', import.meta.url)` is a file: URL after the build
 setHarfBuzzWasmUrl(wasm)
-
-/**
- * The packaged substitute faces in the shape this engine wants. A module-level function keeps the
- * reference stable (`XlsxEditorRoot` reloads the faces when the identity changes); the bytes come
- * through the same `file:` fetch shim as DOCX and PPTX.
- */
-const loadFonts = () => loadSubstituteFonts().then((r) => r.sources)
 
 /** The workbook editor. View mode keeps the grid, sheet tabs and zoom but no edit chrome. */
 export default forwardRef<OfficeDocHandle, OfficeDocProps>(function OfficeXlsx(
@@ -22,6 +15,8 @@ export default forwardRef<OfficeDocHandle, OfficeDocProps>(function OfficeXlsx(
   ref
 ) {
   const editor = useRef<XlsxEditorRef>(null)
+  /** the workbook's own families from the machine, then the packaged substitutes */
+  const fonts = useCallback(() => loadWorkbookFonts(bytes), [bytes])
   /** the revision the file on disk holds: a later one means unsaved edits */
   const saved = useRef(0)
 
@@ -56,7 +51,7 @@ export default forwardRef<OfficeDocHandle, OfficeDocProps>(function OfficeXlsx(
 
   if (readOnly) {
     return (
-      <XlsxEditor.Root ref={editor} document={bytes} mode="view" fonts={loadFonts} colorMode={theme}>
+      <XlsxEditor.Root ref={editor} document={bytes} mode="view" fonts={fonts} colorMode={theme}>
         <XlsxEditor.Viewport className="office-fill" style={{ height: '100%' }} label={false}>
           <XlsxEditor.StatusMessage />
           <XlsxEditor.Content />
@@ -74,7 +69,7 @@ export default forwardRef<OfficeDocHandle, OfficeDocProps>(function OfficeXlsx(
       ref={editor}
       document={bytes}
       mode="edit"
-      fonts={loadFonts}
+      fonts={fonts}
       colorMode={theme}
       className="office-fill"
       style={{ height: '100%' }}

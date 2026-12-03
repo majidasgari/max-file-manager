@@ -69,6 +69,7 @@ import {
 } from './meta.ts'
 import { htmlToPdf, readTextFile, writeTextFile } from './editor.ts'
 import { importUserFont, listUserFonts, readUserFont, removeUserFont } from './fonts.ts'
+import { clearFontCatalog, loadSystemFont, setUserFontDir, systemFontFamilies } from './font-catalog.ts'
 import { stopWinETakeover, winETakeover } from './wine-hook.ts'
 import { fitWindow } from './window-bounds.ts'
 import {
@@ -1363,6 +1364,8 @@ async function serveThumb(req: Request): Promise<Response> {
 
 app.whenReady().then(async () => {
   void initPlayer()
+  // the office font picker sees fonts the person imported through the app as well as the system's
+  setUserFontDir(path.join(app.getPath('userData'), 'fonts'))
   // A FileManager1 service file left by another build — a checkout that has since moved, or a path
   // inside app.asar — would send every «open containing folder» nowhere useful, so it is converged
   // on start whenever this app is what the desktop opens folders with.
@@ -1838,6 +1841,8 @@ app.whenReady().then(async () => {
       const f = await importUserFont(fontsDir(), file)
       if (!('error' in f)) added.push(f)
     }
+    // a freshly imported face must be visible to the office font picker without a restart
+    if (added.length) clearFontCatalog()
     return added
   })
   ipcMain.handle('app:reveal', async (_e, p: string) => {
@@ -3021,6 +3026,25 @@ app.whenReady().then(async () => {
       await fs.writeFile(tmp, bytes)
       await fs.rename(tmp, p)
       return { ok: true }
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : String(e) }
+    }
+  })
+  /**
+   * The office engines only shape with bytes a resolver gives them. These two answer with the
+   * machine's own fonts: a family list for the picker and one selected face at a time. The
+   * renderer never names a file; the catalog picks it from the system's own font database.
+   */
+  ipcMain.handle('office:fontFamilies', () => systemFontFamilies())
+  ipcMain.handle('office:fontFace', async (_e, a: { family?: string; weight?: number; style?: string }) => {
+    const family = typeof a?.family === 'string' ? a.family.trim() : ''
+    const weight = Number(a?.weight)
+    if (!family || !Number.isInteger(weight) || weight < 1 || weight > 1000) {
+      return { error: 'درخواست فونت نامعتبر' }
+    }
+    try {
+      const face = await loadSystemFont(family, weight, a?.style === 'italic' ? 'italic' : 'normal')
+      return face ?? { error: 'این فونت روی سیستم نصب نیست' }
     } catch (e) {
       return { error: e instanceof Error ? e.message : String(e) }
     }

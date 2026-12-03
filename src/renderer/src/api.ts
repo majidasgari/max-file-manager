@@ -962,6 +962,14 @@ export type Api = {
   office: {
     read(path: string): Promise<{ bytes: Uint8Array } | { error: string }>
     save(path: string, bytes: Uint8Array): Promise<{ ok: true } | { error: string }>
+    /** the machine's own font families, for the document font picker */
+    fontFamilies(): Promise<string[]>
+    /** one installed face by family/weight/style; main selects and reads the file */
+    fontFace(
+      family: string,
+      weight: number,
+      style: 'normal' | 'italic'
+    ): Promise<{ bytes: Uint8Array; hash: string } | { error: string }>
   }
   /** the built renderer's own font/wasm assets, which the office engines fetch */
   asset: {

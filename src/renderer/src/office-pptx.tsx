@@ -4,7 +4,8 @@ import { onEditorEvent } from '@pptx-editor.dev/core/editor'
 import wasm from '@pptx-editor.dev/core/harfbuzz.wasm?url'
 import { PptxEditor, useFonts, type PptxEditorRef } from '@pptx-editor.dev/react'
 import { packagedFonts } from '@docx-editor.dev/fonts'
-import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
+import { systemFonts, systemFontFamilies } from './office-fonts'
 import { saveOffice, type OfficeDocHandle, type OfficeDocProps } from './office-shared'
 
 // the engine's own `new URL('harfbuzz.wasm', import.meta.url)` is a file: URL after the build
@@ -16,10 +17,22 @@ export default forwardRef<OfficeDocHandle, OfficeDocProps>(function OfficePptx(
   ref
 ) {
   const editor = useRef<PptxEditorRef>(null)
-  const fonts = useFonts(packagedFonts())
+  /** installed faces first, packaged substitutes for what the machine does not have */
+  const fonts = useFonts(systemFonts, packagedFonts())
+  const [families, setFamilies] = useState<readonly string[] | undefined>(undefined)
   const unwatch = useRef<(() => void) | null>(null)
   /** the revision the file on disk holds; the first open is 0, so it never counts as an edit */
   const saved = useRef(0)
+
+  useEffect(() => {
+    let live = true
+    void systemFontFamilies().then((list) => {
+      if (live) setFamilies(list)
+    })
+    return () => {
+      live = false
+    }
+  }, [])
 
   useEffect(
     () => () => {
@@ -62,6 +75,7 @@ export default forwardRef<OfficeDocHandle, OfficeDocProps>(function OfficePptx(
       notesPane={!readOnly}
       colorMode={theme}
       fonts={fonts}
+      fontFamilies={families}
       className="office-fill"
       // selection and zoom also fire onChange; the `change` event is content only
       onReady={(instance) => {

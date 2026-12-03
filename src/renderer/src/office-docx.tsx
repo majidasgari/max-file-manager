@@ -1,17 +1,15 @@
 import '@docx-editor.dev/core/styles/editor.css'
 import { setHarfBuzzWasmUrl } from '@docx-editor.dev/core/layout'
 import wasm from '@docx-editor.dev/core/harfbuzz.wasm?url'
-import { DocxEditor, type DocxEditorRef } from '@docx-editor.dev/react'
+import { DocxEditor, useFonts, type DocxEditorRef } from '@docx-editor.dev/react'
 import { packagedFonts } from '@docx-editor.dev/fonts'
 import { forwardRef, useImperativeHandle, useRef } from 'react'
 import { baseName } from './format.ts'
+import { systemFonts } from './office-fonts'
 import { saveOffice, type OfficeDocHandle, type OfficeDocProps } from './office-shared'
 
 // the engine's own `new URL('harfbuzz.wasm', import.meta.url)` is a file: URL after the build
 setHarfBuzzWasmUrl(wasm)
-
-/** One resolver for the whole app; the engine asks it for the faces each document names. */
-const fonts = packagedFonts()
 
 /** The Word editor. `chrome` off is the side-preview form: pages only, no ribbon. */
 export default forwardRef<OfficeDocHandle, OfficeDocProps>(function OfficeDocx(
@@ -19,6 +17,8 @@ export default forwardRef<OfficeDocHandle, OfficeDocProps>(function OfficeDocx(
   ref
 ) {
   const editor = useRef<DocxEditorRef>(null)
+  /** installed faces first, packaged substitutes for what the machine does not have */
+  const fonts = useFonts(systemFonts, packagedFonts())
   /** the package revision the file on disk holds; a later one means unsaved edits */
   const saved = useRef<number | null>(null)
 

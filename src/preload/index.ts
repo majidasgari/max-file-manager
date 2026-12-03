@@ -332,7 +332,12 @@ contextBridge.exposeInMainWorld('api', {
   /** the optional DOCX/PPTX/XLSX module: bytes in, the edited package back over the same file */
   office: {
     read: (path: string) => ipcRenderer.invoke('office:read', path),
-    save: (path: string, bytes: Uint8Array) => ipcRenderer.invoke('office:save', path, bytes)
+    save: (path: string, bytes: Uint8Array) => ipcRenderer.invoke('office:save', path, bytes),
+    /** the machine's font families, for the document font picker */
+    fontFamilies: () => ipcRenderer.invoke('office:fontFamilies'),
+    /** one installed face by family/weight/style; main picks the file */
+    fontFace: (family: string, weight: number, style: 'normal' | 'italic') =>
+      ipcRenderer.invoke('office:fontFace', { family, weight, style })
   },
   /**
    * The built renderer's own font/wasm assets. The office engines fetch them, and Chromium refuses
