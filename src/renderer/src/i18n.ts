@@ -1286,6 +1286,17 @@ const EN: Record<string, string> = {
   'پیش‌نویس ذخیره‌نشده از {at} پیدا شد': 'An unsaved draft from {at} was found',
   'تغییرات این فایل ذخیره نشده است. پیش از بستن ذخیره شود؟':
     'This file has unsaved changes. Save it before closing?',
+  'کتاب الکترونیکی': 'E-books',
+  'خوانندهٔ EPUB (Foliate)': 'EPUB reader (Foliate)',
+  'دوبار کلیک روی فایل‌های epub یک پنجرهٔ خواندن با فهرست فصل‌ها، پیمایش صفحه و نوار پیشرفت باز می‌کند؛ محتوای اسکریپتی کتاب اجرا نمی‌شود':
+    'Double-clicking an epub opens a reader window with the table of contents, page navigation and a progress bar; scripted book content is never executed',
+  'خواندن کتاب (EPUB)…': 'Read book (EPUB)…',
+  'فهرست کتاب': 'Table of contents',
+  'صفحهٔ قبل': 'Previous page',
+  'صفحهٔ بعد': 'Next page',
+  'پیشرفت مطالعه': 'Reading progress',
+  'این کتاب باز نشد': 'This book could not be opened',
+  'این کتاب فهرست ندارد': 'This book has no table of contents',
   'ویرایشگر بصری': 'Visual editor',
   'ویرایشگر بصری باز نشد؛ از حالت «متن» استفاده کن': 'The visual editor did not start; use the “Text” mode',
   'پاراگراف': 'Paragraph',

@@ -1,0 +1,280 @@
+import './vendor/foliate/view.js'
+import { t } from './i18n.ts'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { api } from './api'
+import { baseName, fa } from './format'
+import { WindowButtons } from './WindowButtons'
+import { ChevronLeftIcon, ChevronRightIcon, ListIcon } from './Icons'
+
+type TocItem = { label: string; href: string; subitems?: TocItem[] }
+
+type Relocate = {
+  fraction?: number
+  tocItem?: { label?: string }
+}
+
+type FoliateView = HTMLElement & {
+  open(file: File): Promise<void>
+  init(opts?: { lastLocation?: unknown; showTextStart?: boolean }): Promise<void>
+  close(): void
+  goTo(target: string | number | unknown): Promise<unknown>
+  goLeft(): Promise<void>
+  goRight(): Promise<void>
+  goToFraction(fraction: number): Promise<void>
+  getSectionFractions(): number[]
+  book: {
+    dir?: string
+    metadata?: { title?: unknown; author?: unknown }
+    toc?: TocItem[]
+  }
+  renderer?: { setStyles?: (styles: string) => void }
+}
+
+type Props = {
+  path: string
+  titlebar: 'app' | 'system'
+  titlebarButtons: 'default' | 'mcmojave' | 'windows' | 'minimal'
+  titlebarSide: 'left' | 'right'
+}
+
+/** A metadata value may be a string or a language map; show the first sensible line. */
+const textOf = (v: unknown): string => {
+  if (typeof v === 'string') return v
+  if (Array.isArray(v)) return v.map(textOf).filter(Boolean).join('، ')
+  if (v && typeof v === 'object') {
+    const first = Object.values(v as Record<string, unknown>).find((x) => typeof x === 'string')
+    return typeof first === 'string' ? first : ''
+  }
+  return ''
+}
+
+const css = `
+  @namespace epub "http://www.idpf.org/2007/ops";
+  /* a book is paper: keep it light even when the app chrome is dark (same rule as PDF) */
+  html { color-scheme: light; background: #fff; }
+  body { background: #fff; color: #1b1d21; }
+  p, li, blockquote, dd { line-height: 1.65; }
+  img, svg, video { max-width: 100% !important; height: auto !important; }
+  a { color: #1a5fb4; }
+  pre { white-space: pre-wrap !important; }
+`
+
+/**
+ * The optional EPUB reader (foliate-js). The book is read as bytes through main and handed over as
+ * a File; the library loads each section from a blob: iframe, and the CSP plus a script-less
+ * sandbox keep scripted EPUB content inert.
+ */
+export function EpubReader({ path, titlebar, titlebarButtons, titlebarSide }: Props) {
+  const host = useRef<HTMLDivElement>(null)
+  const view = useRef<FoliateView | null>(null)
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [err, setErr] = useState('')
+  const [title, setTitle] = useState('')
+  const [author, setAuthor] = useState('')
+  const [toc, setToc] = useState<TocItem[]>([])
+  const [tocOpen, setTocOpen] = useState(false)
+  const [fraction, setFraction] = useState(0)
+  const [chapter, setChapter] = useState('')
+  const [dir, setDir] = useState<'ltr' | 'rtl'>('ltr')
+
+  useEffect(() => {
+    let live = true
+    let el: FoliateView | null = null
+    setStatus('loading')
+    setErr('')
+    setTitle('')
+    setAuthor('')
+    setToc([])
+    setFraction(0)
+    setDir('ltr')
+
+    const onKey = (e: KeyboardEvent): void => {
+      const v = view.current
+      if (!v) return
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault()
+        void v.goLeft()
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault()
+        void v.goRight()
+      } else if (e.key === 'PageUp') {
+        e.preventDefault()
+        void (v.book?.dir === 'rtl' ? v.goRight() : v.goLeft())
+      } else if (e.key === 'PageDown') {
+        e.preventDefault()
+        void (v.book?.dir === 'rtl' ? v.goLeft() : v.goRight())
+      } else if (e.key === 'Escape') {
+        setTocOpen(false)
+      }
+    }
+
+    void (async () => {
+      const r = await api.epub.read(path)
+      if (!live) return
+      if ('error' in r) {
+        setErr(r.error)
+        setStatus('error')
+        return
+      }
+      const node = document.createElement('foliate-view') as FoliateView
+      el = node
+      view.current = node
+      node.style.width = '100%'
+      node.style.height = '100%'
+      node.addEventListener('relocate', (ev) => {
+        const d = (ev as CustomEvent<Relocate>).detail
+        if (typeof d?.fraction === 'number' && Number.isFinite(d.fraction)) {
+          setFraction(Math.max(0, Math.min(1, d.fraction)))
+        }
+        const label = d?.tocItem?.label
+        if (typeof label === 'string') setChapter(label)
+      })
+      node.addEventListener('load', (ev) => {
+        const doc = (ev as CustomEvent<{ doc: Document }>).detail?.doc
+        doc?.addEventListener('keydown', onKey)
+      })
+      // external links never open a browser window from inside the renderer
+      node.addEventListener('external-link', (ev) => ev.preventDefault())
+      host.current?.append(node)
+
+      const file = new File([r.bytes.buffer as ArrayBuffer], baseName(path), {
+        type: 'application/epub+zip'
+      })
+      try {
+        await node.open(file)
+        node.renderer?.setStyles?.(css)
+        await node.init({})
+        if (!live) return
+        const meta = node.book.metadata
+        setTitle(textOf(meta?.title))
+        setAuthor(textOf(meta?.author))
+        setToc(node.book.toc ?? [])
+        setDir(node.book.dir === 'rtl' ? 'rtl' : 'ltr')
+        setStatus('ready')
+      } catch (e) {
+        if (!live) return
+        setErr(e instanceof Error ? e.message : String(e))
+        setStatus('error')
+      }
+    })()
+
+    window.addEventListener('keydown', onKey)
+    return () => {
+      live = false
+      window.removeEventListener('keydown', onKey)
+      try {
+        el?.close()
+      } catch {
+        // closing a half-opened book must not break the window teardown
+      }
+      el?.remove()
+      view.current = null
+    }
+  }, [path])
+
+  const jump = (href: string): void => {
+    void view.current?.goTo(href)
+    setTocOpen(false)
+  }
+
+  const renderToc = (items: TocItem[], depth = 0): ReactNode =>
+    items.map((item, i) => (
+      <div key={`${depth}-${i}-${item.href}`} className="epub-toc-row">
+        <button
+          className="epub-toc-item"
+          style={{ paddingInlineStart: 12 + depth * 14 }}
+          title={item.href}
+          onClick={() => jump(item.href)}
+        >
+          {item.label || item.href}
+        </button>
+        {item.subitems?.length ? renderToc(item.subitems, depth + 1) : null}
+      </div>
+    ))
+
+  return (
+    <div className="epubwin">
+      <div className="gallery-head">
+        <button
+          className={'tb' + (tocOpen ? ' on' : '')}
+          title={t('فهرست کتاب')}
+          onClick={() => setTocOpen((o) => !o)}
+        >
+          <ListIcon />
+        </button>
+        <span className="gallery-name" dir="auto">
+          {title || baseName(path)}
+        </span>
+        {author && (
+          <span className="pill epub-author" dir="auto">
+            {author}
+          </span>
+        )}
+        <span className="spacer" />
+        <button
+          className="tb"
+          title={t('صفحهٔ قبل')}
+          onClick={() => void (dir === 'rtl' ? view.current?.goRight() : view.current?.goLeft())}
+        >
+          {dir === 'rtl' ? <ChevronRightIcon /> : <ChevronLeftIcon />}
+        </button>
+        <button
+          className="tb"
+          title={t('صفحهٔ بعد')}
+          onClick={() => void (dir === 'rtl' ? view.current?.goLeft() : view.current?.goRight())}
+        >
+          {dir === 'rtl' ? <ChevronLeftIcon /> : <ChevronRightIcon />}
+        </button>
+        <input
+          className="epub-slider"
+          type="range"
+          min={0}
+          max={1}
+          step={0.001}
+          value={fraction}
+          title={t('پیشرفت مطالعه')}
+          onChange={(e) => void view.current?.goToFraction(Number(e.target.value))}
+        />
+        <span className="pill epub-percent">{fa(Math.round(fraction * 100))}٪</span>
+        {titlebar === 'app' && (
+          <WindowButtons
+            theme={titlebarButtons}
+            side={titlebarSide}
+            style={{
+              order: (titlebarSide === 'left') !== (document.documentElement.dir === 'rtl') ? -1 : 99
+            }}
+          />
+        )}
+      </div>
+      <div className="epubwin-body">
+        {status === 'error' ? (
+          <div className="preview-empty" dir="auto">
+            {err || t('این کتاب باز نشد')}
+          </div>
+        ) : status === 'loading' ? (
+          <div className="preview-empty">{t('در حال خواندن…')}</div>
+        ) : null}
+        {chapter && status === 'ready' && (
+          <div className="epub-chapter" dir="auto">
+            {chapter}
+          </div>
+        )}
+        <div ref={host} className="epub-host" />
+        {tocOpen && (
+          <div className="epub-toc">
+            <div className="epub-toc-head">
+              <span>{t('فهرست کتاب')}</span>
+              <span className="spacer" />
+              <button className="tb" title={t('بستن')} onClick={() => setTocOpen(false)}>
+                ×
+              </button>
+            </div>
+            <div className="epub-toc-list">
+              {toc.length ? renderToc(toc) : <div className="epub-toc-empty">{t('این کتاب فهرست ندارد')}</div>}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}

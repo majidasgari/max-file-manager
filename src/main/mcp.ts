@@ -169,6 +169,7 @@ const TOOLS: McpTool[] = [
   { name: 'bookmark', description: 'add, remove or list bookmarked folders', read: false, input: { action: 'string', path: 'string?' } },
   { name: 'open_editor', description: 'open a text file in the built-in editor', read: false, input: { path: 'string' } },
   { name: 'open_code', description: 'open a programming file in the optional Monaco code editor window', read: false, input: { path: 'string' } },
+  { name: 'open_epub', description: 'open an EPUB book in the optional foliate reader window', read: false, input: { path: 'string' } },
   { name: 'open_gallery', description: 'open the image gallery', read: false, input: { path: 'string?', pane: 'number?' } },
   { name: 'open_preview', description: 'show or hide the side preview panel', read: false, input: { on: 'boolean', path: 'string?' } },
   { name: 'properties_dialog', description: 'open the properties dialog for a path', read: false, input: { path: 'string' } },

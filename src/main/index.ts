@@ -916,7 +916,7 @@ function windowIcon(): string | undefined {
  * only ever changes the window/title icon. A missing PNG falls back to the app icon.
  */
 function standaloneIcon(
-  kind: 'gallery' | 'editor' | 'music' | 'video' | 'pdf' | 'office' | 'code'
+  kind: 'gallery' | 'editor' | 'music' | 'video' | 'pdf' | 'office' | 'code' | 'epub'
 ): string | undefined {
   // the office and code windows are document editors like the text editor, so they share that icon
   return iconFile(`icon-${kind === 'office' || kind === 'code' ? 'editor' : kind}`) ?? windowIcon()
@@ -1231,7 +1231,7 @@ let lastMusicState: unknown = null
 const durationCache = new Map<string, { mtime: number; dur: number }>()
 
 const STANDALONE_SIZE: Record<
-  'gallery' | 'editor' | 'music' | 'video' | 'pdf' | 'office' | 'code',
+  'gallery' | 'editor' | 'music' | 'video' | 'pdf' | 'office' | 'code' | 'epub',
   { w: number; h: number; minW: number; minH: number }
 > = {
   gallery: { w: 1100, h: 760, minW: 520, minH: 380 },
@@ -1240,11 +1240,12 @@ const STANDALONE_SIZE: Record<
   video: { w: 1200, h: 780, minW: 720, minH: 420 },
   pdf: { w: 1220, h: 880, minW: 760, minH: 480 },
   office: { w: 1280, h: 900, minW: 760, minH: 520 },
-  code: { w: 1180, h: 840, minW: 640, minH: 420 }
+  code: { w: 1180, h: 840, minW: 640, minH: 420 },
+  epub: { w: 1040, h: 780, minW: 640, minH: 440 }
 }
 
 function openStandalone(
-  kind: 'gallery' | 'editor' | 'music' | 'video' | 'pdf' | 'office' | 'code',
+  kind: 'gallery' | 'editor' | 'music' | 'video' | 'pdf' | 'office' | 'code' | 'epub',
   file: string
 ): { ok: true } | { error: string } {
   try {
@@ -1329,7 +1330,9 @@ function openStandalone(
               ? { office: '1', path: file }
               : kind === 'code'
                 ? { code: '1', path: file }
-                : { [kind === 'gallery' ? 'gallery' : 'editor']: '1', path: file }
+                : kind === 'epub'
+                  ? { epub: '1', path: file }
+                  : { [kind === 'gallery' ? 'gallery' : 'editor']: '1', path: file }
     const devUrl = process.env['ELECTRON_RENDERER_URL']
     if (devUrl) {
       const url = new URL(devUrl)
@@ -2650,6 +2653,13 @@ app.whenReady().then(async () => {
         if (!isRemotePath(p) && !path.isAbsolute(p)) throw new Error('bad_path')
         return openStandalone('code', p)
       }
+      case 'open_epub': {
+        const p = String(args.path ?? '')
+        if (!path.isAbsolute(p) || path.extname(p).toLowerCase() !== '.epub') {
+          throw new Error('bad_path')
+        }
+        return openStandalone('epub', p)
+      }
       case 'command':
       case 'goto':
       case 'select':
@@ -3032,8 +3042,27 @@ app.whenReady().then(async () => {
       return { error: e instanceof Error ? e.message : String(e) }
     }
   })
-  ipcMain.handle('pdf:save', async (_e, p: string, bytes: Uint8Array) => {
+  /**
+   * The optional EPUB reader gets the book as bytes, like the PDF window: foliate-js renders it
+   * from a Blob and never fetches anything. Only a real zip with an `.epub` name is handed over.
+   */
+  ipcMain.handle('epub:read', async (_e, p: string) => {
     if (typeof p !== 'string' || !path.isAbsolute(p)) return { error: 'مسیر نامعتبر' }
+    if (path.extname(p).toLowerCase() !== '.epub') return { error: 'قالب پشتیبانی نمی‌شود' }
+    try {
+      const st = await fs.stat(p)
+      if (!st.isFile()) return { error: 'فایل نیست' }
+      if (st.size > 512 * 1024 * 1024) return { error: 'فایل بزرگ‌تر از ۵۱۲ مگابایت است' }
+      const bytes = await fs.readFile(p)
+      if (bytes.subarray(0, 4).toString('latin1') !== 'PK\x03\x04') {
+        return { error: 'دادهٔ EPUB نامعتبر' }
+      }
+      return { bytes: new Uint8Array(bytes) }
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : String(e) }
+    }
+  })
+  ipcMain.handle('pdf:save', async (_e, p: string, bytes: Uint8Array) => {    if (typeof p !== 'string' || !path.isAbsolute(p)) return { error: 'مسیر نامعتبر' }
     if (!(bytes instanceof Uint8Array) || bytes.byteLength < 5) return { error: 'دادهٔ PDF نامعتبر' }
     // the bytes come from the renderer: only ever write something that really is a PDF
     const head = Buffer.from(bytes.subarray(0, 5)).toString('latin1')
@@ -3141,7 +3170,9 @@ app.whenReady().then(async () => {
                 ? 'office'
                 : a?.kind === 'code'
                   ? 'code'
-                  : 'gallery'
+                  : a?.kind === 'epub'
+                    ? 'epub'
+                    : 'gallery'
     // the music window is also a view of the playlist, so an empty path is legitimate there
     if (!isRemotePath(p) && !path.isAbsolute(p) && !(kind === 'music' && p === '')) {
       return { error: 'bad_path' }

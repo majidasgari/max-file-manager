@@ -18,5 +18,6 @@ icon icon-gallery gwenview.svg
 icon icon-editor kate.svg
 icon icon-music elisa.svg
 icon icon-video mpv.svg
+icon icon-epub bookreader.svg
 
 ls -l build/icon.png build/icon-*.png

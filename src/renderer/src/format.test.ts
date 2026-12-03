@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { setLang } from './i18n.ts'
 import test from 'node:test'
-import {clock, seekTarget, errText, childPathIn, defaultSubtitleTrack, thumbUrl, audioTargets, baseName, cleanMarkNames, codeLanguageOf, crumbs, dirOf, enabledOfficeKind, extOfPath, groupEntries, isAbsolutePath, isIgnoredName, isNavigablePath, isRemotePath, fa, fileUri, fmtDate, fmtSize, groupLabel, joinPath, kindOf, matchCustomCommand, mediaUrl, menuTargets, modeString, navIndex, officeKindOf, openAction, opensInCode, opensInEditor, orderEntries, parsePlaylist, isPlaylistName, archiveBrowseAllowed, archiveStemName, isZipName, normalizePath, permLevel, permMode, planRename, reorderItem, sidewaysMove, sortEntries, terminalDir, toJalali, typeLabel, downloadUrl, archiveChildren, paneEntries} from './format.ts'
+import {clock, seekTarget, errText, childPathIn, defaultSubtitleTrack, thumbUrl, audioTargets, baseName, cleanMarkNames, codeLanguageOf, crumbs, dirOf, enabledOfficeKind, extOfPath, groupEntries, isAbsolutePath, isEpubName, isIgnoredName, isNavigablePath, isRemotePath, fa, fileUri, fmtDate, fmtSize, groupLabel, joinPath, kindOf, matchCustomCommand, mediaUrl, menuTargets, modeString, navIndex, officeKindOf, openAction, opensInCode, opensInEditor, orderEntries, parsePlaylist, isPlaylistName, archiveBrowseAllowed, archiveStemName, isZipName, normalizePath, permLevel, permMode, planRename, reorderItem, sidewaysMove, sortEntries, terminalDir, toJalali, typeLabel, downloadUrl, archiveChildren, paneEntries} from './format.ts'
 
 type Entry = {
   name: string
@@ -843,4 +843,11 @@ test('opensInCode: a component file is code, its folder is not', () => {
   assert.equal(opensInCode({ dir: false, name: 'Pane.tsx' }), true)
   assert.equal(opensInCode({ dir: true, name: 'Pane.tsx' }), false)
   assert.equal(opensInCode({ dir: false, name: 'notes.txt' }), false)
+})
+
+test('isEpubName: only the .epub suffix, case-insensitive', () => {
+  assert.equal(isEpubName('book.epub'), true)
+  assert.equal(isEpubName('Book.KEPUB.EPUB'), true)
+  assert.equal(isEpubName('book.epub.bak'), false)
+  assert.equal(isEpubName('epub'), false)
 })

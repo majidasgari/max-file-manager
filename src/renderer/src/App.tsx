@@ -114,6 +114,7 @@ import {
   paneEntries,
   opensInCode,
   opensInEditor,
+  isEpubName,
   orderEntries,
   parsePlaylist,
   reorderItem,
@@ -2032,6 +2033,11 @@ export default function App() {
       void api.app.openViewer('code', e.path)
       return
     }
+    // the optional EPUB reader: bytes are read in main, so an archive member cannot be one
+    if (prefs.epubReader && !panes?.[i].archive && isEpubName(e.name)) {
+      void api.app.openViewer('epub', e.path)
+      return
+    }
     // thumbnail („gallery") view opens the viewer/editor in its own window, so the file manager
     // stays visible behind it; the list keeps the inline editor and the in-window gallery
     if (viewOf(i) === 'grid' && isImage(e.ext)) {
@@ -3099,6 +3105,9 @@ export default function App() {
       case 'codeEdit':
         if (path) void api.app.openViewer('code', path)
         break
+      case 'epubRead':
+        if (path) void api.app.openViewer('epub', path)
+        break
       case 'openNewWindow':
         if (path) {
           const picked = entryOf(active, path)
@@ -3563,6 +3572,9 @@ export default function App() {
         : []),
       ...(prefs.codeEditor && entry && opensInCode(entry)
         ? [{ id: 'codeEdit', label: t('ویرایش کد…'), icon: <CodeIcon /> } as MenuItem]
+        : []),
+      ...(prefs.epubReader && entry && !entry.dir && isEpubName(entry.name)
+        ? [{ id: 'epubRead', label: t('خواندن کتاب (EPUB)…'), icon: <DocIcon /> } as MenuItem]
         : []),
       ...(extractQuick.length
         ? ([{ sep: true }, ...extractQuick, { sep: true }] as MenuItem[])

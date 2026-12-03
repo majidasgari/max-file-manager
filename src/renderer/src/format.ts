@@ -427,6 +427,9 @@ export function codeLanguageOf(nameOrPath: string): string | null {
 export const opensInCode = (e: Pick<Entry, 'dir' | 'name'>): boolean =>
   !e.dir && codeLanguageOf(e.name) !== null
 
+/** EPUB books belong to the optional foliate reader, never to a text/office editor. */
+export const isEpubName = (name: string): boolean => /\.epub$/i.test(name)
+
 /** The extension of a path (no dot, lowercase); `''` when there is none. */
 export const extOfPath = (p: string): string => {
   const name = baseName(p)

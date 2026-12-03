@@ -329,6 +329,10 @@ contextBridge.exposeInMainWorld('api', {
     /** writes the annotated PDF back over the same file (one .mfm-backup is kept) */
     save: (path: string, bytes: Uint8Array) => ipcRenderer.invoke('pdf:save', path, bytes)
   },
+  /** the optional EPUB reader: the book's bytes, never a URL */
+  epub: {
+    read: (path: string) => ipcRenderer.invoke('epub:read', path)
+  },
   /** the optional DOCX/PPTX/XLSX module: bytes in, the edited package back over the same file */
   office: {
     read: (path: string) => ipcRenderer.invoke('office:read', path),
@@ -361,7 +365,7 @@ contextBridge.exposeInMainWorld('api', {
     },
     launchPath: () => ipcRenderer.invoke('app:launchPath'),
     version: () => ipcRenderer.invoke('app:version'),
-    openViewer: (kind: 'gallery' | 'editor' | 'music' | 'video' | 'pdf' | 'office' | 'code', file: string) =>
+    openViewer: (kind: 'gallery' | 'editor' | 'music' | 'video' | 'pdf' | 'office' | 'code' | 'epub', file: string) =>
       ipcRenderer.invoke('app:openViewer', { kind, path: file }),
     setWallpaper: (p: string, fillMode?: string) =>
       ipcRenderer.invoke('app:setWallpaper', p, fillMode),

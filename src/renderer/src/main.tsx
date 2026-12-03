@@ -16,6 +16,9 @@ import { refreshUserFonts, registerBundledFonts } from './fonts'
 const StandaloneCode = lazy(() =>
   import('./StandaloneCode').then((m) => ({ default: m.StandaloneCode }))
 )
+const StandaloneEpub = lazy(() =>
+  import('./StandaloneEpub').then((m) => ({ default: m.StandaloneEpub }))
+)
 
 // Bundled faces are declared before the first paint; imported ones arrive a tick later.
 registerBundledFonts()
@@ -31,6 +34,7 @@ const videoWindow = params.get('video') === '1'
 const pdfWindow = params.get('pdf') === '1'
 const officeWindow = params.get('office') === '1'
 const codeWindow = params.get('code') === '1'
+const epubWindow = params.get('epub') === '1'
 
 const screen = portal ? (
   <PortalPicker />
@@ -49,6 +53,10 @@ const screen = portal ? (
 ) : codeWindow ? (
   <Suspense fallback={<div className="boot">…</div>}>
     <StandaloneCode path={viewerPath} />
+  </Suspense>
+) : epubWindow ? (
+  <Suspense fallback={<div className="boot">…</div>}>
+    <StandaloneEpub path={viewerPath} />
   </Suspense>
 ) : (
   <App />

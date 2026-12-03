@@ -177,6 +177,7 @@ the UI uses (`name, path, dir, size, mtime, ext, mode, uid, gid, nlink, w, h`).
 | `bookmark` | `action` (`add`,`remove`,`toggle`,`list`), `path?` | sidebar bookmarks |
 | `open_editor` | `path?` | built-in editor (selection fallback) |
 | `open_code` | `path` | the optional Monaco code window for a programming file |
+| `open_epub` | `path` | the optional EPUB reader window (local `.epub` only) |
 | `open_gallery` | `path?`, `pane?` | image gallery |
 | `open_preview` | `on`, `path?` | side preview panel |
 | `properties_dialog` | `path?` | properties sheet |

@@ -1660,6 +1660,12 @@ export function Preferences({
                 t('دوبار کلیک روی فایل‌های برنامه‌نویسی (js, ts, py, c, cpp, java, go, rs, sh, json, yaml, xml و…) پنجرهٔ Monaco را با رنگ‌آمیزی و تکمیل کد باز می‌کند؛ «ذخیره» روی همان فایل می‌نویسد'),
                 check(prefs.codeEditor, 'codeEditor')
               )}
+              <div className="pref-group">{t('کتاب الکترونیکی')}</div>
+              {row(
+                t('خوانندهٔ EPUB (Foliate)'),
+                t('دوبار کلیک روی فایل‌های epub یک پنجرهٔ خواندن با فهرست فصل‌ها، پیمایش صفحه و نوار پیشرفت باز می‌کند؛ محتوای اسکریپتی کتاب اجرا نمی‌شود'),
+                check(prefs.epubReader, 'epubReader')
+              )}
               <div className="pref-group">{t('تصویر و گالری')}</div>
               {row(
                 t('قالب ذخیرهٔ تصویر'),

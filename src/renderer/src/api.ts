@@ -958,6 +958,10 @@ export type Api = {
     read(path: string): Promise<{ bytes: Uint8Array } | { error: string }>
     save(path: string, bytes: Uint8Array): Promise<{ ok: true } | { error: string }>
   }
+  /** the optional EPUB reader: the book's bytes, never a URL */
+  epub: {
+    read(path: string): Promise<{ bytes: Uint8Array } | { error: string }>
+  }
   /** the optional DOCX/PPTX/XLSX viewer/editor: package bytes in, the edited package back */
   office: {
     read(path: string): Promise<{ bytes: Uint8Array } | { error: string }>
@@ -1006,7 +1010,7 @@ export type Api = {
     version(): Promise<string>
     /** open the image viewer, text editor, music player, video, PDF or office window */
     openViewer(
-      kind: 'gallery' | 'editor' | 'music' | 'video' | 'pdf' | 'office' | 'code',
+      kind: 'gallery' | 'editor' | 'music' | 'video' | 'pdf' | 'office' | 'code' | 'epub',
       path: string
     ): Promise<{ ok: true } | { error: string }>
     /** KDE/Plasma only: make an image the desktop background, optionally with a `-f` fill mode */

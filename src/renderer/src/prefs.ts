@@ -86,6 +86,8 @@ export type Prefs = {
   csvEditor: boolean
   /** the optional Monaco editor for programming files (its own window) */
   codeEditor: boolean
+  /** the optional foliate EPUB reader (its own window) */
+  epubReader: boolean
   columns: ColId[]
   /** pixel width per optional column; a missing entry uses the built-in width */
   colWidths: Record<string, number>
@@ -354,6 +356,7 @@ export const DEFAULTS: Prefs = {
   odfEditor: false,
   csvEditor: false,
   codeEditor: false,
+  epubReader: false,
   columns: ['type', 'size', 'date'],
   colWidths: {},
   gridMeta: ['size'],
@@ -732,6 +735,7 @@ export function mergePrefs(
     odfEditor: p.odfEditor === true,
     csvEditor: p.csvEditor === true,
     codeEditor: p.codeEditor === true,
+    epubReader: p.epubReader === true,
     pdfSplit:
       typeof p.pdfSplit === 'number' && Number.isFinite(p.pdfSplit)
         ? Math.min(0.8, Math.max(0.25, p.pdfSplit))
