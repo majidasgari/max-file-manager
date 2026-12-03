@@ -262,6 +262,18 @@ export const spawnDetached = (cmd: string, args: string[]): Promise<boolean> =>
 /** Windows has no exec bit: the extension is the bit. Only the two shapes «Run» covers. */
 export const winRunnableExt = (file: string): boolean => /\.(exe|msi)$/i.test(file)
 
+/**
+ * A Windows exe whose manifest asks for elevation (most installers) cannot be created at all by a
+ * non-elevated process: `CreateProcess` answers ERROR_ELEVATION_REQUIRED, which Node reports as
+ * EACCES, and no UAC prompt is ever shown. The shell is the only thing that raises one, so a
+ * refused start is handed over to it — the same road a double click in Explorer takes.
+ */
+export const needsShellHandOff = (
+  file: string,
+  code: string | undefined,
+  platform = process.platform
+): boolean => platform === 'win32' && /\.exe$/i.test(file) && (code === 'EACCES' || code === 'EPERM')
+
 /** A `.msi` is not an executable; the Windows installer owns it. */
 export function runCommand(file: string): { bin: string; args: string[] } {
   return /\.msi$/i.test(file) ? { bin: 'msiexec.exe', args: ['/i', file] } : { bin: file, args: [] }
@@ -292,13 +304,45 @@ export async function isRunnableFile(file: string): Promise<boolean> {
   }
 }
 
+/** The shell opening a file: the only way a UAC prompt can appear. `ok` is the script's own echo. */
+const WIN_SHELL_OPEN_SCRIPT = String.raw`
+$ErrorActionPreference = 'Stop'
+Start-Process -FilePath $env:MFM_RUN_PATH -WorkingDirectory (Split-Path -Parent $env:MFM_RUN_PATH)
+'ok'
+`
+
+const runThroughShell = (file: string): Promise<{ ok: true } | { error: string }> =>
+  new Promise((resolve) => {
+    try {
+      execFile(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', WIN_SHELL_OPEN_SCRIPT],
+        { timeout: 120_000, windowsHide: true, env: { ...process.env, MFM_RUN_PATH: file } },
+        (err, out) => {
+          if (err) resolve({ error: err.message })
+          else if (String(out).trim() === 'ok') resolve({ ok: true })
+          else resolve({ error: 'shell_open_failed' })
+        }
+      )
+    } catch (e) {
+      resolve({ error: e instanceof Error ? e.message : String(e) })
+    }
+  })
+
 /** Start the file itself, detached and without a console: the same hand-off «Run» means. */
 export const runFile = (file: string): Promise<{ ok: true } | { error: string }> =>
   new Promise((resolve) => {
     try {
       const { bin, args } = runCommand(file)
       const child = spawn(bin, args, { cwd: path.dirname(file), detached: true, stdio: 'ignore' })
-      child.once('error', (e: Error) => resolve({ error: e.message }))
+      child.once('error', (e: NodeJS.ErrnoException) => {
+        // an exe that wants administrator: Windows refused the create call, so ask the shell instead
+        if (needsShellHandOff(file, e.code)) {
+          void runThroughShell(file).then(resolve)
+          return
+        }
+        resolve({ error: e.message })
+      })
       child.once('spawn', () => {
         child.unref()
         resolve({ ok: true })
