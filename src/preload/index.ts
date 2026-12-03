@@ -329,6 +329,18 @@ contextBridge.exposeInMainWorld('api', {
     /** writes the annotated PDF back over the same file (one .mfm-backup is kept) */
     save: (path: string, bytes: Uint8Array) => ipcRenderer.invoke('pdf:save', path, bytes)
   },
+  /** the optional DOCX/PPTX/XLSX module: bytes in, the edited package back over the same file */
+  office: {
+    read: (path: string) => ipcRenderer.invoke('office:read', path),
+    save: (path: string, bytes: Uint8Array) => ipcRenderer.invoke('office:save', path, bytes)
+  },
+  /**
+   * The built renderer's own font/wasm assets. The office engines fetch them, and Chromium refuses
+   * `fetch('file://…')`, so preload hands them over as bytes from the main process instead.
+   */
+  asset: {
+    read: (path: string) => ipcRenderer.invoke('asset:read', path)
+  },
   app: {
     onOpenPath: (cb: (p: string) => void) => {
       const fn = (_e: unknown, p: string) => cb(p)
@@ -337,7 +349,7 @@ contextBridge.exposeInMainWorld('api', {
     },
     launchPath: () => ipcRenderer.invoke('app:launchPath'),
     version: () => ipcRenderer.invoke('app:version'),
-    openViewer: (kind: 'gallery' | 'editor' | 'music' | 'video', file: string) =>
+    openViewer: (kind: 'gallery' | 'editor' | 'music' | 'video' | 'pdf' | 'office', file: string) =>
       ipcRenderer.invoke('app:openViewer', { kind, path: file }),
     setWallpaper: (p: string, fillMode?: string) =>
       ipcRenderer.invoke('app:setWallpaper', p, fillMode),

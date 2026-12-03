@@ -483,7 +483,16 @@ export type FolderMeta = {
     group?: 'none' | 'name' | 'type' | 'size' | 'date' | 'ext'
   } | null
 }
-export type PreviewKind = 'dir' | 'text' | 'image' | 'audio' | 'video' | 'pdf' | 'archive' | 'binary'
+export type PreviewKind =
+  | 'dir'
+  | 'text'
+  | 'image'
+  | 'audio'
+  | 'video'
+  | 'pdf'
+  | 'office'
+  | 'archive'
+  | 'binary'
 /** The names inside an archive, as the preview panel shows them. */
 export type ArchivePreview = {
   entries: { name: string; size: number; dir: boolean }[]
@@ -949,15 +958,24 @@ export type Api = {
     read(path: string): Promise<{ bytes: Uint8Array } | { error: string }>
     save(path: string, bytes: Uint8Array): Promise<{ ok: true } | { error: string }>
   }
+  /** the optional DOCX/PPTX/XLSX viewer/editor: package bytes in, the edited package back */
+  office: {
+    read(path: string): Promise<{ bytes: Uint8Array } | { error: string }>
+    save(path: string, bytes: Uint8Array): Promise<{ ok: true } | { error: string }>
+  }
+  /** the built renderer's own font/wasm assets, which the office engines fetch */
+  asset: {
+    read(path: string): Promise<{ bytes: Uint8Array } | { error: string }>
+  }
   app: {
     onOpenPath(cb: (p: string) => void): () => void
     /** the path the process was launched with (null when started normally) */
     launchPath(): Promise<string | null>
     /** the app's own version, for the About sheet */
     version(): Promise<string>
-    /** open the image viewer, text editor, music player, video or PDF editor window */
+    /** open the image viewer, text editor, music player, video, PDF or office window */
     openViewer(
-      kind: 'gallery' | 'editor' | 'music' | 'video' | 'pdf',
+      kind: 'gallery' | 'editor' | 'music' | 'video' | 'pdf' | 'office',
       path: string
     ): Promise<{ ok: true } | { error: string }>
     /** KDE/Plasma only: make an image the desktop background, optionally with a `-f` fill mode */

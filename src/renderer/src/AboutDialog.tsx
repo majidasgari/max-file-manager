@@ -26,6 +26,8 @@ const LIBRARIES: { name: string; license: string }[] = [
   { name: 'DOMPurify', license: 'Apache-2.0 / MPL-2.0' },
   { name: 'Milkdown · Crepe', license: 'MIT' },
   { name: 'EmbedPDF · PDFium', license: 'Apache-2.0' },
+  { name: 'DOCX Editor · PPTX Editor · XLSX Editor (EigenPal)', license: 'Apache-2.0' },
+  { name: 'Office substitute fonts (Carlito, Caladea, Liberation, TeX Gyre)', license: 'OFL-1.1 / GUST' },
   { name: 'Pure icon theme', license: 'GPL-3.0' },
   { name: 'Vazirmatn · Noto · Inter · IBM Plex · JetBrains Mono · Source Sans', license: 'OFL-1.1' }
 ]

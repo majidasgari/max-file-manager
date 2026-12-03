@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { setLang } from './i18n.ts'
 import test from 'node:test'
-import {clock, seekTarget, errText, childPathIn, defaultSubtitleTrack, thumbUrl, audioTargets, baseName, cleanMarkNames, crumbs, dirOf, groupEntries, isAbsolutePath, isIgnoredName, isNavigablePath, isRemotePath, fa, fileUri, fmtDate, fmtSize, groupLabel, joinPath, kindOf, matchCustomCommand, mediaUrl, menuTargets, modeString, navIndex, openAction, opensInEditor, orderEntries, parsePlaylist, isPlaylistName, archiveBrowseAllowed, archiveStemName, isZipName, normalizePath, permLevel, permMode, planRename, reorderItem, sidewaysMove, sortEntries, terminalDir, toJalali, typeLabel, downloadUrl} from './format.ts'
+import {clock, seekTarget, errText, childPathIn, defaultSubtitleTrack, thumbUrl, audioTargets, baseName, cleanMarkNames, crumbs, dirOf, extOfPath, groupEntries, isAbsolutePath, isIgnoredName, isNavigablePath, isRemotePath, fa, fileUri, fmtDate, fmtSize, groupLabel, joinPath, kindOf, matchCustomCommand, mediaUrl, menuTargets, modeString, navIndex, officeKindOf, openAction, opensInEditor, orderEntries, parsePlaylist, isPlaylistName, archiveBrowseAllowed, archiveStemName, isZipName, normalizePath, permLevel, permMode, planRename, reorderItem, sidewaysMove, sortEntries, terminalDir, toJalali, typeLabel, downloadUrl} from './format.ts'
 
 type Entry = {
   name: string
@@ -705,4 +705,20 @@ test('the right subtitle track starts on its own', () => {
   assert.equal(defaultSubtitleTrack([{ label: 'ZarFilm', lang: 'per' }, { label: 'EN', lang: 'en' }]), 1)
   assert.equal(defaultSubtitleTrack([{ label: 'Persian', lang: '' }, { label: 'EN', lang: 'en' }]), 1)
   assert.equal(defaultSubtitleTrack([{ label: 'EN', lang: 'en' }, { label: 'DE', lang: 'de' }]), 0)
+})
+
+test('officeKindOf: only the three embedded editors, never a lookalike', () => {
+  assert.equal(officeKindOf('docx'), 'docx')
+  assert.equal(officeKindOf('PPTX'), 'pptx')
+  assert.equal(officeKindOf('xlsx'), 'xlsx')
+  assert.equal(officeKindOf('doc'), null)
+  assert.equal(officeKindOf('odt'), null)
+  assert.equal(officeKindOf(''), null)
+})
+
+test('extOfPath follows the last dot, not the first one in a folder', () => {
+  assert.equal(extOfPath('/tmp/report.final.docx'), 'docx')
+  assert.equal(extOfPath('C:\\docs\\a.b\\deck.PPTX'), 'pptx')
+  assert.equal(extOfPath('/tmp/README'), '')
+  assert.equal(extOfPath('/tmp/.hidden'), '')
 })

@@ -6,7 +6,7 @@ import {
   type PlayerCapabilities,
   type Preview
 } from './api'
-import { dirOf, fa, fmtDate, fmtSize, mediaUrl, thumbUrl } from './format'
+import { dirOf, fa, fmtDate, fmtSize, isRemotePath, mediaUrl, officeKindOf, thumbUrl } from './format'
 import { ChevronLeftIcon, ChevronRightIcon, FileIcon, FolderIcon, GridIcon, VideoIcon, XIcon } from './Icons'
 import { renderMarkdown } from './md'
 import { cleanHtml, isHtmlPath } from './html'
@@ -18,6 +18,8 @@ import { PdfPreview } from './PdfPreview'
 
 /** The player's own chunk, fetched the first time it opens: a disabled module has no UI code loaded. */
 const MusicPanel = lazy(() => import('./MusicPlayer').then((m) => ({ default: m.MusicPlayer })))
+/** The office module (docx/pptx/xlsx) is a separate chunk: it loads on the first office preview. */
+const OfficeEditor = lazy(() => import('./OfficeEditor').then((m) => ({ default: m.OfficeEditor })))
 
 type Props = {
   entry: Entry | null
@@ -35,6 +37,10 @@ type Props = {
   maxKB?: number
   /** when the optional PDF editor is on, the preview uses the same EmbedPDF module */
   pdfEditor?: boolean
+  /** when the optional office module is on, docx/pptx/xlsx previews use it */
+  officeEditor?: boolean
+  /** effective theme for the embedded editors */
+  theme?: 'dark' | 'light'
 }
 
 const MAX_INLINE_IMAGE = 8_000_000
@@ -49,7 +55,9 @@ export function PreviewPanel({
   onOpen,
   onClose,
   onNote,
-  pdfEditor
+  pdfEditor,
+  officeEditor,
+  theme = 'dark'
 }: Props) {
   const [rawData, setData] = useState<Preview | null>(null)
   /** which file the payload belongs to: a render between selection and fetch must not reuse it */
@@ -105,6 +113,10 @@ export function PreviewPanel({
 
   const lines = (data?.text ?? '').split(/\r?\n/)
   const lang = entry ? langFor(entry.path) : null
+  const officeKind =
+    entry && officeEditor && !entry.dir && !isRemotePath(entry.path)
+      ? officeKindOf(entry.ext || '')
+      : null
 
   useEffect(() => {
     if (!entry || !/\.pdf$/i.test(entry.path)) return
@@ -196,7 +208,8 @@ export function PreviewPanel({
               'preview-body' +
               (data?.kind === 'text' ? ' text' : '') +
               (data?.kind === 'video' ? ' video' : '') +
-              (data?.kind === 'pdf' && pdfEditor ? ' pdf-body' : '')
+              (data?.kind === 'pdf' && pdfEditor ? ' pdf-body' : '') +
+              (officeKind ? ' office-body' : '')
             }
             onDoubleClick={() => imageIndex && onGallery?.()}
           >
@@ -357,7 +370,25 @@ export function PreviewPanel({
                 )}
               </div>
             )}
-            {data?.kind === 'binary' && (
+            {officeKind && (
+              <Suspense fallback={<div className="preview-empty">{t('در حال بارگذاری ویرایشگر…')}</div>}>
+                <OfficeEditor
+                  key={entry.path}
+                  path={entry.path}
+                  kind={officeKind}
+                  readOnly
+                  theme={theme}
+                  stamp={`${entry.mtime}:${entry.size}`}
+                />
+              </Suspense>
+            )}
+            {data?.kind === 'binary' && !officeKind && (
+              <div className="preview-empty">
+                <FileIcon />
+                {t('پیش‌نمایش برای این نوع فایل نیست')}
+              </div>
+            )}
+            {data?.kind === 'office' && !officeKind && (
               <div className="preview-empty">
                 <FileIcon />
                 {t('پیش‌نمایش برای این نوع فایل نیست')}

@@ -59,13 +59,18 @@ test('preview: long text is capped and says so', async () => {
   assert.equal(p.text!.length, 200 * 1024)
 })
 
-test('preview: office documents get no preview at all', async () => {
+test('preview: office documents are handed to the optional office module, not read as text', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mfm-office-'))
-  const file = path.join(dir, 'a.docx')
-  await fs.writeFile(file, 'not really a zip')
-  const p = await preview(file)
-  assert.equal(p.kind, 'binary')
-  assert.equal('text' in p ? p.text : '', '')
+  for (const name of ['a.docx', 'b.pptx', 'c.xlsx']) {
+    const file = path.join(dir, name)
+    await fs.writeFile(file, 'not really a zip')
+    const p = await preview(file)
+    assert.equal(p.kind, 'office')
+    assert.equal('text' in p ? p.text : '', '')
+  }
+  const odt = path.join(dir, 'd.odt')
+  await fs.writeFile(odt, 'not really a zip')
+  assert.equal((await preview(odt)).kind, 'binary')
 })
 
 test('hash: sha256 is stable and a missing file returns null', async () => {

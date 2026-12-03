@@ -1570,6 +1570,12 @@ export function Preferences({
                 t('کلیک روی PDF پنجرهٔ ویرایشگر را با هایلایت، یادداشت و امضا باز می‌کند؛ «ذخیره» روی همان فایل می‌نویسد'),
                 check(prefs.pdfEditor, 'pdfEditor')
               )}
+              <div className="pref-group">{t('آفیس (Word، PowerPoint، Excel)')}</div>
+              {row(
+                t('نمایشگر/ویرایشگر آفیس'),
+                t('پیش‌نمایش و دوبار کلیک docx/pptx/xlsx از همین ماژول می‌آید؛ ویرایشگر در پنجرهٔ خودش باز می‌شود و «ذخیره» روی همان فایل می‌نویسد'),
+                check(prefs.officeEditor, 'officeEditor')
+              )}
               <div className="pref-group">{t('تصویر و گالری')}</div>
               {row(
                 t('قالب ذخیرهٔ تصویر'),

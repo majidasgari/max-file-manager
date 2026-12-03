@@ -7,6 +7,7 @@ import { StandaloneEditor, StandaloneGallery } from './Standalone'
 import { StandaloneMusic } from './StandaloneMusic'
 import { StandaloneVideo } from './StandaloneVideo'
 import { StandalonePdf } from './StandalonePdf'
+import { StandaloneOffice } from './StandaloneOffice'
 import './style.css'
 import { refreshUserFonts, registerBundledFonts } from './fonts'
 
@@ -22,6 +23,7 @@ const editorWindow = params.get('editor') === '1'
 const musicWindow = params.get('music') === '1'
 const videoWindow = params.get('video') === '1'
 const pdfWindow = params.get('pdf') === '1'
+const officeWindow = params.get('office') === '1'
 
 const screen = portal ? (
   <PortalPicker />
@@ -35,6 +37,8 @@ const screen = portal ? (
   <StandaloneVideo path={viewerPath} />
 ) : pdfWindow ? (
   <StandalonePdf path={viewerPath} />
+) : officeWindow ? (
+  <StandaloneOffice path={viewerPath} />
 ) : (
   <App />
 )

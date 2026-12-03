@@ -78,6 +78,8 @@ export type Prefs = {
   pdfEditor: boolean
   /** share of the editor's PDF half when the split pane shows the PDF (0.25–0.8) */
   pdfSplit: number
+  /** the optional DOCX/PPTX/XLSX viewer/editor (the same module in the preview and its own window) */
+  officeEditor: boolean
   columns: ColId[]
   /** pixel width per optional column; a missing entry uses the built-in width */
   colWidths: Record<string, number>
@@ -342,6 +344,7 @@ export const DEFAULTS: Prefs = {
   dualSplit: 0.5,
   pdfEditor: false,
   pdfSplit: 0.5,
+  officeEditor: false,
   columns: ['type', 'size', 'date'],
   colWidths: {},
   gridMeta: ['size'],
@@ -716,6 +719,7 @@ export function mergePrefs(
     tabShape: p.tabShape === 'pill' ? 'pill' : 'classic',
     layout: p.layout === 'single' ? 'single' : 'dual',
     pdfEditor: p.pdfEditor === true,
+    officeEditor: p.officeEditor === true,
     pdfSplit:
       typeof p.pdfSplit === 'number' && Number.isFinite(p.pdfSplit)
         ? Math.min(0.8, Math.max(0.25, p.pdfSplit))

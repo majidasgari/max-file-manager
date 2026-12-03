@@ -389,6 +389,10 @@ async function fillStats(entries: Entry[]): Promise<void> {
 }
 
 const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'avif'])
+/** The optional office module: exactly the three formats its engines read and write. */
+const OFFICE_EXT = new Set(['docx', 'pptx', 'xlsx'])
+/** What the bundled office engines fetch: substitute fonts and the HarfBuzz bytecode. */
+const ASSET_EXT = new Set(['ttf', 'otf', 'woff', 'woff2', 'wasm'])
 
 async function list(dir: string, showHidden: boolean, dims = false) {
   const meta = await readMeta(dir).catch(() => null)
@@ -905,8 +909,11 @@ function windowIcon(): string | undefined {
  * Plasma 6.6) and Windows honour a per-window icon; macOS has one Dock icon per app, so there it
  * only ever changes the window/title icon. A missing PNG falls back to the app icon.
  */
-function standaloneIcon(kind: 'gallery' | 'editor' | 'music' | 'video' | 'pdf'): string | undefined {
-  return iconFile(`icon-${kind}`) ?? windowIcon()
+function standaloneIcon(
+  kind: 'gallery' | 'editor' | 'music' | 'video' | 'pdf' | 'office'
+): string | undefined {
+  // the office window is a document editor like the text editor, so it shares that icon
+  return iconFile(`icon-${kind === 'office' ? 'editor' : kind}`) ?? windowIcon()
 }
 
 const portalServer = new PortalServer({
@@ -1207,18 +1214,19 @@ let lastMusicState: unknown = null
 const durationCache = new Map<string, { mtime: number; dur: number }>()
 
 const STANDALONE_SIZE: Record<
-  'gallery' | 'editor' | 'music' | 'video' | 'pdf',
+  'gallery' | 'editor' | 'music' | 'video' | 'pdf' | 'office',
   { w: number; h: number; minW: number; minH: number }
 > = {
   gallery: { w: 1100, h: 760, minW: 520, minH: 380 },
   editor: { w: 980, h: 720, minW: 520, minH: 380 },
   music: { w: 1080, h: 660, minW: 760, minH: 460 },
   video: { w: 1200, h: 780, minW: 720, minH: 420 },
-  pdf: { w: 1220, h: 880, minW: 760, minH: 480 }
+  pdf: { w: 1220, h: 880, minW: 760, minH: 480 },
+  office: { w: 1280, h: 900, minW: 760, minH: 520 }
 }
 
 function openStandalone(
-  kind: 'gallery' | 'editor' | 'music' | 'video' | 'pdf',
+  kind: 'gallery' | 'editor' | 'music' | 'video' | 'pdf' | 'office',
   file: string
 ): { ok: true } | { error: string } {
   try {
@@ -1290,7 +1298,9 @@ function openStandalone(
           ? { video: '1', path: file }
           : kind === 'pdf'
             ? { pdf: '1', path: file }
-            : { [kind === 'gallery' ? 'gallery' : 'editor']: '1', path: file }
+            : kind === 'office'
+              ? { office: '1', path: file }
+              : { [kind === 'gallery' ? 'gallery' : 'editor']: '1', path: file }
     const devUrl = process.env['ELECTRON_RENDERER_URL']
     if (devUrl) {
       const url = new URL(devUrl)
@@ -2980,6 +2990,58 @@ app.whenReady().then(async () => {
       return { error: e instanceof Error ? e.message : String(e) }
     }
   })
+  /**
+   * The optional DOCX/PPTX/XLSX viewer/editor reads the package as bytes (its engine never
+   * receives a URL) and writes the edited package back over the same file, keeping one backup.
+   */
+  ipcMain.handle('office:read', async (_e, p: string) => {
+    if (typeof p !== 'string' || !path.isAbsolute(p)) return { error: 'مسیر نامعتبر' }
+    if (!OFFICE_EXT.has(path.extname(p).slice(1).toLowerCase())) return { error: 'قالب پشتیبانی نمی‌شود' }
+    try {
+      const st = await fs.stat(p)
+      if (!st.isFile()) return { error: 'فایل نیست' }
+      if (st.size > 512 * 1024 * 1024) return { error: 'فایل بزرگ‌تر از ۵۱۲ مگابایت است' }
+      return { bytes: new Uint8Array(await fs.readFile(p)) }
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : String(e) }
+    }
+  })
+  ipcMain.handle('office:save', async (_e, p: string, bytes: Uint8Array) => {
+    if (typeof p !== 'string' || !path.isAbsolute(p)) return { error: 'مسیر نامعتبر' }
+    if (!OFFICE_EXT.has(path.extname(p).slice(1).toLowerCase())) return { error: 'قالب پشتیبانی نمی‌شود' }
+    if (!(bytes instanceof Uint8Array) || bytes.byteLength < 4) return { error: 'دادهٔ سند نامعتبر' }
+    // every OOXML package is a zip: refuse anything else coming back from the renderer
+    if (Buffer.from(bytes.subarray(0, 4)).toString('latin1') !== 'PK\x03\x04') {
+      return { error: 'دادهٔ سند نامعتبر' }
+    }
+    try {
+      const backup = `${p}.mfm-backup`
+      if (!existsSync(backup)) await fs.copyFile(p, backup).catch(() => undefined)
+      const tmp = path.join(path.dirname(p), `.${path.basename(p)}.mfm-${process.pid}.tmp`)
+      await fs.writeFile(tmp, bytes)
+      await fs.rename(tmp, p)
+      return { ok: true }
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : String(e) }
+    }
+  })
+  /**
+   * The office engines read their bundled fonts and HarfBuzz bytecode through `fetch()`, which
+   * Chromium refuses for `file://` (the packaged renderer runs from disk). Serve only the built
+   * renderer's own font/wasm assets, so no user file ever becomes reachable from the renderer.
+   */
+  ipcMain.handle('asset:read', async (_e, p: string) => {
+    if (typeof p !== 'string' || !path.isAbsolute(p)) return { error: 'مسیر نامعتبر' }
+    if (!ASSET_EXT.has(path.extname(p).slice(1).toLowerCase())) return { error: 'دارایی نامعتبر' }
+    const root = path.join(__dirname, '../renderer')
+    const rel = path.relative(root, p)
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return { error: 'مسیر نامعتبر' }
+    try {
+      return { bytes: new Uint8Array(await fs.readFile(p)) }
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : String(e) }
+    }
+  })
   ipcMain.handle('app:openViewer', (_e, a: { kind?: string; path?: string }) => {
     const p = a?.path ?? ''
     const kind =
@@ -2991,7 +3053,9 @@ app.whenReady().then(async () => {
             ? 'video'
             : a?.kind === 'pdf'
               ? 'pdf'
-              : 'gallery'
+              : a?.kind === 'office'
+                ? 'office'
+                : 'gallery'
     // the music window is also a view of the playlist, so an empty path is legitimate there
     if (!isRemotePath(p) && !path.isAbsolute(p) && !(kind === 'music' && p === '')) {
       return { error: 'bad_path' }

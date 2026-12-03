@@ -341,6 +341,22 @@ export const kindLabel = (k: Kind): string => t(LABEL[k])
 export const isImage = (ext: string): boolean => KIND[ext] === 'image'
 export const isVideo = (ext: string): boolean => KIND[ext] === 'video'
 
+/** Which embedded office editor opens a file. Only the formats the three modules really read. */
+export type OfficeKind = 'docx' | 'pptx' | 'xlsx'
+const OFFICE: Record<string, OfficeKind> = {
+  docx: 'docx',
+  pptx: 'pptx',
+  xlsx: 'xlsx'
+}
+export const officeKindOf = (ext: string): OfficeKind | null => OFFICE[(ext || '').toLowerCase()] ?? null
+
+/** The extension of a path (no dot, lowercase); `''` when there is none. */
+export const extOfPath = (p: string): string => {
+  const name = baseName(p)
+  const i = name.lastIndexOf('.')
+  return i > 0 ? name.slice(i + 1).toLowerCase() : ''
+}
+
 /** Files the built-in editor is the right default app for; no extension counts as text. */
 const EDITOR_EXT = new Set(['txt', 'text', 'log', 'md', 'markdown', 'mdx', 'rst'])
 
