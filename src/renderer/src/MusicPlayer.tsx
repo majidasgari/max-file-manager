@@ -2,7 +2,18 @@ import { useSyncExternalStore, useEffect, useState } from 'react'
 import { t } from './i18n.ts'
 import { api, type Tags } from './api'
 import { baseName, clock, fa } from './format'
-import { AudioIcon, ForwardIcon, MaximizeIcon, PauseIcon, PlayIcon, RewindIcon, SaveIcon, TrashIcon, XIcon } from './Icons'
+import {
+  AudioIcon,
+  ChevronRightIcon,
+  ForwardIcon,
+  MaximizeIcon,
+  PauseIcon,
+  PlayIcon,
+  RewindIcon,
+  SaveIcon,
+  TrashIcon,
+  XIcon
+} from './Icons'
 import {
   clearMusic,
   closeMusic,
@@ -20,7 +31,16 @@ import {
  * Playlist and transport, drawn in the preview panel. It only drives `music.ts`: the `<audio>` lives
  * there, so closing the pane keeps the sound going.
  */
-export function MusicPlayer({ onNote }: { onNote?(msg: string): void }) {
+export function MusicPlayer({
+  onNote,
+  docked = false,
+  onClose
+}: {
+  onNote?(msg: string): void
+  /** the pane itself, not the narrow side preview: it needs a way back to the file list */
+  docked?: boolean
+  onClose?(): void
+}) {
   const m = useSyncExternalStore(subscribeMusic, musicState)
   const now = m.index >= 0 ? baseName(m.items[m.index]) : ''
   const current = m.index >= 0 ? (m.items[m.index] ?? '') : ''
@@ -49,8 +69,13 @@ export function MusicPlayer({ onNote }: { onNote?(msg: string): void }) {
   }, [current])
 
   return (
-    <div className="music">
+    <div className={'music' + (docked ? ' docked' : '')}>
       <div className="music-head">
+        {docked && (
+          <button className="tb" title={t('بازگشت به فهرست')} onClick={() => onClose?.()}>
+            <ChevronRightIcon />
+          </button>
+        )}
         <button className="tb" title={t('قطعهٔ قبلی')} onClick={() => stepMusic(-1)}>
           <RewindIcon />
         </button>
@@ -84,9 +109,11 @@ export function MusicPlayer({ onNote }: { onNote?(msg: string): void }) {
         <button className="tb" title={t('پاک کردن پلی‌لیست')} onClick={clearMusic}>
           <TrashIcon size={13} />
         </button>
-        <button className="tb" title={t('بستن پخش‌کننده')} onClick={closeMusic}>
-          <XIcon size={12} />
-        </button>
+        {!docked && (
+          <button className="tb" title={t('بستن پخش‌کننده')} onClick={closeMusic}>
+            <XIcon size={12} />
+          </button>
+        )}
       </div>
 
       {current && (

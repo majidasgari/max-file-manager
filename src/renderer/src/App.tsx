@@ -39,8 +39,10 @@ const DockOffice = lazy(() =>
 )
 const DockCode = lazy(() => import('./StandaloneCode').then((m) => ({ default: m.StandaloneCode })))
 const DockEpub = lazy(() => import('./StandaloneEpub').then((m) => ({ default: m.StandaloneEpub })))
+// the playlist/transport panel is the same component the side preview uses; one chunk, two homes
+const DockMusic = lazy(() => import('./MusicPlayer').then((m) => ({ default: m.MusicPlayer })))
 
-type DockKind = 'pdf' | 'office' | 'code' | 'epub' | 'text' | 'media'
+type DockKind = 'pdf' | 'office' | 'code' | 'epub' | 'text' | 'media' | 'music'
 import { Preferences } from './Preferences'
 import {
   COLUMNS,
@@ -1702,6 +1704,9 @@ export default function App() {
         loading: false
       })
     )
+    // archive members have no real path: the side preview and the image thumbs stay off here
+    setPreviewOn(false)
+    setPreviewPath(null)
     if (r.encrypted) setNote(t('این آرشیو رمز دارد؛ برای استخراج رمز لازم است'))
   }
 
@@ -1955,8 +1960,54 @@ export default function App() {
     setEditor(p)
   }
 
+  /**
+   * A member of the open archive has no path of its own — the pane is a virtual listing. Opening
+   * one unpacks just that file into the archive cache and shows the real file in the viewer that
+   * suits it; the pane itself stays inside the archive. Thumbnails and the side preview are off
+   * inside an archive, so this is the one way to look at a member.
+   */
+  const openExtractedFile = (p: string, ext: string): void => {
+    if (isImage(ext)) void api.app.openViewer('gallery', p)
+    else if (isVideo(ext)) void api.app.openViewer('video', p)
+    else if (isAudioFile(p)) void (prefs.musicPlayer ? api.app.openViewer('music', p) : api.open(p))
+    else if (ext === 'pdf' && prefs.pdfEditor) void api.app.openViewer('pdf', p)
+    else if (
+      enabledOfficeKind(ext, {
+        office: prefs.officeEditor,
+        odf: prefs.odfEditor,
+        csv: prefs.csvEditor
+      })
+    )
+      void api.app.openViewer('office', p)
+    else if (prefs.codeEditor && opensInCode({ dir: false, name: baseName(p) }))
+      void api.app.openViewer('code', p)
+    else if (prefs.epubReader && isEpubName(baseName(p))) void api.app.openViewer('epub', p)
+    else if (opensInEditor({ dir: false, ext })) void api.app.openViewer('editor', p)
+    else void api.open(p)
+    setNote(t('فایل فقط برای نمایش استخراج شد؛ تغییراتش در آرشیو ذخیره نمی‌شود'))
+  }
+
+  /** Unpack one archive member, then hand it to the matching viewer. */
+  const lastArchiveOpen = useRef<{ path: string; at: number } | null>(null)
+  const openArchiveMember = async (i: number, e: Entry): Promise<void> => {
+    const me = panes?.[i]
+    if (!me?.archive) return
+    // a plain click and the double-click that follows it are one intent: do not spawn two windows
+    const now = Date.now()
+    if (lastArchiveOpen.current?.path === e.path && now - lastArchiveOpen.current.at < 800) return
+    lastArchiveOpen.current = { path: e.path, at: now }
+    const name = e.path.startsWith(me.archive + '!') ? e.path.slice(me.archive.length + 1) : e.name
+    setNote(t('در حال استخراج…'))
+    const r = await api.archiveExtractOne(me.archive, name)
+    if ('error' in r) {
+      setNote(r.error)
+      return
+    }
+    openExtractedFile(r.path, (e.ext || '').toLowerCase())
+  }
+
   /** A playlist file with the music module on: read it, fill the panel and play. */
-  const openPlaylistFile = async (path: string) => {
+  const openPlaylistFile = async (path: string, pane?: number) => {
     const r = await api.readText(path)
     if ('error' in r) {
       setNote(r.error)
@@ -1968,8 +2019,14 @@ export default function App() {
       return
     }
     openMusicPlaylist(tracks)
-    // opening the playlist is a request to see it: the standalone window shows the same state
-    void api.app.openViewer('music', path)
+    // the playlist is a request to see the player itself: inline it replaces the clicked pane's
+    // list, otherwise the standalone window shows the same state
+    const me = pane === undefined ? undefined : panes?.[pane]
+    if (prefs.inlineViewers && pane !== undefined && me && !me.archive && !me.virtual) {
+      openDock('music', path, pane)
+    } else {
+      void api.app.openViewer('music', path)
+    }
     setNote(t('{n} قطعه از پلی‌لیست بارگذاری شد', { n: fa(tracks.length) }))
   }
 
@@ -1978,6 +2035,10 @@ export default function App() {
     const e = entryOf(i, p)
     if (!e || e.dir) {
       setNote(t('چیزی انتخاب نشده'))
+      return
+    }
+    if (panes?.[i].archive) {
+      void openArchiveMember(i, e)
       return
     }
     if (isImage(e.ext)) openGallery(i, p)
@@ -1991,6 +2052,8 @@ export default function App() {
    */
   const followEditor = (i: number, paths: string[]) => {
     if (!editor || editorMax || paths.length !== 1) return
+    // an archive member has no real path to hand the editor; opening it unpacks a copy instead
+    if (panes?.[i].archive) return
     const target = paths[0]
     if (!target || target === editor) return
     const e = entryOf(i, target)
@@ -1999,6 +2062,13 @@ export default function App() {
 
   /** The global side preview (works in single and dual layout). */
   const openPreview = (p: string) => {
+    // the side preview cannot read a member that only exists inside a ZIP: unpack and show it
+    const me = panes?.[active]
+    const member = me?.archive ? entryOf(active, p) : undefined
+    if (me?.archive && member && !member.dir) {
+      void openArchiveMember(active, member)
+      return
+    }
     setDockDoc(null)
     setPreviewPath(p)
     setPreviewOn(true)
@@ -2037,6 +2107,11 @@ export default function App() {
       // inside an archive a folder is a narrower view of the same flat member list, never a load
       if (me?.archive && p.startsWith(me.archive + '!')) openArchiveDir(i, p.slice(me.archive.length + 1))
       else go(i, e.path)
+      return
+    }
+    // an archive member only exists inside the ZIP: unpack just this one and show the real file
+    if (me?.archive) {
+      void openArchiveMember(i, e)
       return
     }
     // the optional PDF editor: its own window, or the pane itself when viewers are inline
@@ -2088,7 +2163,10 @@ export default function App() {
     // thumbnail („gallery") view opens the viewer/editor in its own window, so the file manager
     // stays visible behind it; the list keeps the inline editor and the in-window gallery
     if (viewOf(i) === 'grid' && isImage(e.ext)) {
-      void api.app.openViewer('gallery', e.path)
+      // «open in this window» also owns the thumbnail view: the full-window gallery is in this
+      // window, the standalone one is not
+      if (prefs.inlineViewers) openGallery(i, e.path)
+      else void api.app.openViewer('gallery', e.path)
       return
     }
     if (viewOf(i) === 'grid' && opensInEditor(e)) {
@@ -2096,14 +2174,20 @@ export default function App() {
       else void api.app.openViewer('editor', e.path)
       return
     }
-    // inline viewers keep audio and video in the side panel as well
+    // inline viewers keep audio and video in the pane. Audio goes to the player (playlist + cover)
+    // when the music module is on; a bare <audio> element is the fallback, not the default.
     if (
       prefs.inlineViewers &&
       !panes?.[i].archive &&
       !panes?.[i].virtual &&
       (isAudioFile(e.path) || isVideo(e.ext))
     ) {
-      openDock('media', e.path, i)
+      if (isAudioFile(e.path) && prefs.musicPlayer) {
+        openMusicPlaylist([e.path]) // the clicked track becomes the thing that plays
+        openDock('music', e.path, i)
+      } else {
+        openDock('media', e.path, i)
+      }
       return
     }
     // with the player on, a media double-click belongs to the player window, never to the preview
@@ -2112,7 +2196,7 @@ export default function App() {
       setPreviewOn(false)
       setPreviewPath(null)
       if (isPlaylistName(e.name)) {
-        void openPlaylistFile(e.path)
+        void openPlaylistFile(e.path, i)
         return
       }
       if (isAudioFile(e.path)) {
@@ -2144,12 +2228,18 @@ export default function App() {
       if (prefs.inlineViewers) openEditor(e.path)
       else void api.app.openViewer('editor', e.path)
     }
-    else if (action === 'playlist') void openPlaylistFile(e.path)
+    else if (action === 'playlist') void openPlaylistFile(e.path, i)
     else openExternal(e.path)
   }
 
   /** Multi-selection «Open»: every folder earns a tab, every file goes to its default app. */
   const openMany = (i: number, paths: string[]): void => {
+    // inside an archive one window per member would be noise; open the first file only
+    if (panes?.[i].archive) {
+      const first = paths.map((p) => entryOf(i, p)).find((e) => e && !e.dir)
+      if (first) void openArchiveMember(i, first)
+      return
+    }
     let opened = 0
     for (const p of paths) {
       const e = entryOf(i, p)
@@ -2444,6 +2534,14 @@ export default function App() {
   const togglePreview = () => {
     if (previewOn) {
       setPreviewOn(false)
+      return
+    }
+    const me = panes?.[active]
+    // inside an archive the side panel stays off: «preview» means unpack this member and show it
+    if (me?.archive) {
+      const e = entryOf(active, me.sel[0] ?? null)
+      if (e && !e.dir) void openArchiveMember(active, e)
+      else setNote(t('یک فایل داخل آرشیو انتخاب کن'))
       return
     }
     // F3 always shows the *current* selection; a path left over from a previous preview is stale.
@@ -2756,6 +2854,19 @@ export default function App() {
     const me = panes[active]
     const path = menu.path
     const tabIdx = menu.tab
+    // a member of the open archive has no real path: every «show me this file» action unpacks just
+    // that one first, instead of handing a `zip!inner` pseudo-path to a viewer
+    if (
+      me.archive &&
+      path &&
+      ['open', 'edit', 'preview', 'gallery', 'openNewWindow', 'pdfEdit', 'officeEdit', 'codeEdit', 'epubRead'].includes(id)
+    ) {
+      const e = entryOf(active, path)
+      setMenu(null)
+      if (e && !e.dir) void openArchiveMember(active, e)
+      else setNote(t('یک فایل داخل آرشیو انتخاب کن'))
+      return
+    }
     /** One note pipeline for every fill-mode child. */
     const applyWallpaper = (target: string, fillMode: WallpaperFillMode): void => {
       void api.app
@@ -3951,6 +4062,14 @@ export default function App() {
   const imagesOf = (i: number) => sourceOf(i).filter((e) => !e.dir && isImage(e.ext))
 
   const openGallery = (i: number, path?: string) => {
+    const me = panes?.[i]
+    // inside an archive there are no readable thumbs: unpack the picked member and show that
+    if (me?.archive) {
+      const e = entryOf(i, path ?? me.sel[0] ?? null)
+      if (e && !e.dir) void openArchiveMember(i, e)
+      else setNote(t('یک فایل داخل آرشیو انتخاب کن'))
+      return
+    }
     const images = imagesOf(i)
     if (!images.length) return
     const start = path ?? panes?.[i].sel[0] ?? images[0].path
@@ -4035,7 +4154,7 @@ export default function App() {
       navAnchor.current = path
       setPanes((p) => p && patch(p, active, { sel: [path] }))
     }
-    if (previewOn) setPreviewPath(path)
+    if (previewOn && !panes?.[active]?.archive) setPreviewPath(path)
     followEditor(active, [path])
     setReveal((r) => ({ pane: active, path, tick: r.tick + 1 }))
   }
@@ -4821,9 +4940,12 @@ export default function App() {
         <DockCode path={dockDoc.path} docked onClose={() => setDockDoc(null)} />
       ) : dockDoc.kind === 'epub' ? (
         <DockEpub path={dockDoc.path} docked onClose={() => setDockDoc(null)} />
+      ) : dockDoc.kind === 'music' ? (
+        <DockMusic docked onClose={() => setDockDoc(null)} onNote={setNote} />
       ) : dockDoc.kind === 'media' ? (
         <PreviewPanel
           entry={entryOf(dockDoc.pane, dockDoc.path) ?? null}
+          docked
           maxKB={prefs.previewMaxKB}
           pdfEditor={prefs.pdfEditor}
           officeEditor={prefs.officeEditor}
@@ -5318,7 +5440,14 @@ export default function App() {
             onSel={(paths, mode) => {
               // a single click becomes the anchor for a following shift+arrow
               if (mode === 'set' && paths.length === 1) navAnchor.current = paths[0]
-              if (previewOn) setPreviewPath(paths[0] ?? null)
+              if (previewOn && !panes?.[i].archive) setPreviewPath(paths[0] ?? null)
+              // inside an archive there is no preview to fill: a click on a file shows the real
+              // file (unpacked), so a plain click is an «open» there. Ctrl/Shift click still only
+              // selects, which keeps multi-select for «extract selected» working.
+              if (mode === 'set' && paths.length === 1 && panes?.[i].archive) {
+                const picked = entryOf(i, paths[0])
+                if (picked && !picked.dir) void openArchiveMember(i, picked)
+              }
               setPanes((p) => {
                 if (!p) return p
                 if (mode === 'set') return patch(p, i, { sel: paths })
@@ -6012,6 +6141,7 @@ export default function App() {
           images={gallery.images}
           startPath={gallery.start}
           fullscreen={fullscreen}
+          back
           onSaved={setNote}
           onChanged={reloadAll}
           slideshowSec={prefs.slideshowSec}

@@ -6,6 +6,7 @@ import path from 'node:path'
 import test from 'node:test'
 import { zipSync } from 'fflate'
 import { createArchive, extract, isArchive, listArchive, needsWrapperFolder, verifyArchive } from './archives.ts'
+import { extractMemberForView } from './archive-view.ts'
 import { archiveStem, openZip, writeZip } from './zip-archive.ts'
 
 const tmp = () => fs.mkdtemp(path.join(os.tmpdir(), 'mfm-arc-'))
@@ -623,4 +624,37 @@ test('progress reports every file and totals', async () => {
   assert.ok(extracted.length >= 3, 'initial + per-file progress')
   assert.ok(extracted.every((n, i) => i === 0 || n >= extracted[i - 1]), 'done is monotonic')
   assert.equal(extracted[extracted.length - 1], Math.max(...extracted), 'ends at the total')
+})
+
+test('opening one member unpacks just that file and reuses the cache', async () => {
+  const root = await tmp()
+  const zip = await makeZip(root)
+  const cache = path.join(root, 'view')
+
+  const first = await extractMemberForView(zip, 'sub/b.txt', cache)
+  assert.ok('path' in first, 'the member is extracted')
+  const unpacked = (first as { path: string }).path
+  assert.equal(await fs.readFile(unpacked, 'utf8'), 'beta')
+  const keyDir = path.dirname(path.dirname(unpacked))
+  assert.equal(await fs.stat(path.join(keyDir, 'a.txt')).catch(() => null), null, 'only the selected file is unpacked')
+
+  const again = await extractMemberForView(zip, 'sub/b.txt', cache)
+  assert.equal((again as { path: string }).path, unpacked)
+
+  // a rewritten archive must not serve the old member from the cache
+  const other = zipSync({ 'sub/b.txt': enc('BETA 2') })
+  await fs.writeFile(zip, other)
+  const fresh = await extractMemberForView(zip, 'sub/b.txt', cache)
+  assert.ok('path' in fresh)
+  assert.notEqual((fresh as { path: string }).path, (first as { path: string }).path)
+  assert.equal(await fs.readFile((fresh as { path: string }).path, 'utf8'), 'BETA 2')
+})
+
+test('an unsafe member name is refused before anything is written', async () => {
+  const root = await tmp()
+  const zip = await makeZip(root)
+  const r = await extractMemberForView(zip, '../escape.txt', path.join(root, 'view'))
+  assert.ok('error' in r)
+  const missing = await extractMemberForView(zip, 'nope.txt', path.join(root, 'view'))
+  assert.ok('error' in missing)
 })

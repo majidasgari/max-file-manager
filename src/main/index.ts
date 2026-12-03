@@ -37,6 +37,7 @@ import {
   listArchive,
   verifyArchive
 } from './archives.ts'
+import { extractMemberForView } from './archive-view.ts'
 import { openTarget } from './launch-path.ts'
 import { saveImage, saveImageAs } from './image.ts'
 import { hashMany } from './hash.ts'
@@ -1746,6 +1747,18 @@ app.whenReady().then(async () => {
       : path.isAbsolute(p)
         ? listArchive(p)
         : { entries: [], capped: false, error: 'مسیر نامعتبر است' }
+  )
+  ipcMain.handle('fs:archiveExtractOne', (_e, a: { archive?: string; name?: string; password?: string }) =>
+    !archiveFeatureOn()
+      ? { error: ARCHIVE_OFF }
+      : !path.isAbsolute(a?.archive ?? '') || typeof a?.name !== 'string' || !a.name
+        ? { error: 'مسیر نامعتبر است' }
+        : extractMemberForView(
+            a!.archive!,
+            a.name,
+            path.join(app.getPath('temp'), 'max-file-manager-view'),
+            typeof a?.password === 'string' ? a.password.slice(0, 1024) : undefined
+          )
   )
   ipcMain.handle(
     'fs:archiveCreate',

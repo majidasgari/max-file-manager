@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from './api'
 import { useStandalonePrefs } from './Standalone'
 import { WindowButtons } from './WindowButtons'
-import { ChevronLeftIcon, ChevronRightIcon } from './Icons'
+import { ChevronRightIcon } from './Icons'
 import { baseName, codeLanguageOf } from './format.ts'
 import { CodeEditor, type CodeEditorHandle } from './CodeEditor'
 
@@ -108,7 +108,8 @@ export function StandaloneCode({
         </button>
         {docked && (
           <button className="tb" title={t('بازگشت به فهرست')} onClick={close}>
-            {document.documentElement.dir === 'rtl' ? <ChevronRightIcon /> : <ChevronLeftIcon />}
+            {/* back: mirrored by CSS in LTR (dir-arrow) */}
+            <ChevronRightIcon />
           </button>
         )}
         {!docked && prefs.titlebar === 'app' && (

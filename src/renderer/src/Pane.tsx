@@ -1327,7 +1327,9 @@ export function Pane(props: Props) {
                       const r = Math.floor(local / cols)
                       const c = local % cols
                       const video = !e.dir && isVideo(e.ext)
-                      const pic = !e.dir && ((isImage(e.ext) && e.size < 8_000_000) || video)
+                      // archive members are not on disk, so `thumb://` cannot read them: flat icons
+                      const pic =
+                        !pane.archive && !e.dir && ((isImage(e.ext) && e.size < 8_000_000) || video)
                       const metaParts = props.gridMeta.map((col) => cell(col, e)).filter(Boolean)
                       return (
                         <div

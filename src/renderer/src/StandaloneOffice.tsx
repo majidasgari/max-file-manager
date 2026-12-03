@@ -2,7 +2,7 @@ import { t } from './i18n.ts'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { useStandalonePrefs } from './Standalone'
 import { WindowButtons } from './WindowButtons'
-import { ChevronLeftIcon, ChevronRightIcon } from './Icons'
+import { ChevronRightIcon } from './Icons'
 import { baseName, extOfPath, officeKindOf } from './format.ts'
 import type { OfficeEditorHandle } from './OfficeEditor'
 
@@ -72,7 +72,8 @@ export function StandaloneOffice({
         </button>
         {docked && (
           <button className="tb" title={t('بازگشت به فهرست')} onClick={() => onClose?.()}>
-            {document.documentElement.dir === 'rtl' ? <ChevronRightIcon /> : <ChevronLeftIcon />}
+            {/* back: mirrored by CSS in LTR (dir-arrow) */}
+            <ChevronRightIcon />
           </button>
         )}
         {!docked && prefs.titlebar === 'app' && (

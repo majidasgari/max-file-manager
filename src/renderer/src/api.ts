@@ -628,6 +628,8 @@ export type Api = {
   walk(dir: string, opts: WalkOpts): Promise<WalkResult>
   dupes(dir: string): Promise<{ entries: Entry[]; capped: boolean }>
   archive(p: string): Promise<ArchiveListing>
+  /** inside an archive, «open» unpacks just this member and returns the real file to show */
+  archiveExtractOne(archive: string, name: string): Promise<{ path: string } | { error: string }>
   registerHotkey(accel: string): Promise<{ ok: boolean; accel: string }>
   /** Windows only: hand Win+E to the keyboard-hook helper (or retire it) */
   wineTakeover(on: boolean, autostart?: boolean): Promise<{ ok: boolean; active: boolean; app: string; error?: string }>

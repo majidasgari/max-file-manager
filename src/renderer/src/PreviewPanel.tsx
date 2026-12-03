@@ -49,6 +49,8 @@ type Props = {
   archiveEnabled?: boolean
   /** open the archive in the pane instead of handing it to the desktop app */
   onBrowseArchive?(path: string): void
+  /** the pane itself: the header needs a way back to the file list instead of the side-panel X */
+  docked?: boolean
 }
 
 const MAX_INLINE_IMAGE = 8_000_000
@@ -69,6 +71,7 @@ export function PreviewPanel({
   csvEditor,
   archiveEnabled,
   onBrowseArchive,
+  docked = false,
   theme = 'dark'
 }: Props) {
   const [rawData, setData] = useState<Preview | null>(null)
@@ -78,6 +81,8 @@ export function PreviewPanel({
   const [err, setErr] = useState('')
   const [htmlCode, setHtmlCode] = useState(false)
   const [tags, setTags] = useState<Record<string, string> | null>(null)
+  /** embedded/folder cover of an mp3, shown above the audio element when the tags carry one */
+  const [cover, setCover] = useState<string | null>(null)
   /** Chromium's PDF viewer sizes itself once, on load; a remount after layout fixes the zoom */
   const [pdfBoot, setPdfBoot] = useState(0)
   const [caps, setCaps] = useState<PlayerCapabilities | null>(null)
@@ -156,9 +161,28 @@ export function PreviewPanel({
     }
   }, [entry])
 
+  // The cover of an mp3 preview: same router the music player uses, read only for the shown file.
+  useEffect(() => {
+    setCover(null)
+    if (!entry || entry.dir || !/\.mp3$/i.test(entry.path)) return
+    let live = true
+    void api
+      .audioRead([entry.path])
+      .then((r) => live && setCover(r.sharedCover ?? r.folderCover))
+      .catch(() => undefined)
+    return () => {
+      live = false
+    }
+  }, [entry])
+
   return (
-    <aside className={'preview' + (fill ? ' fill' : '')}>
+    <aside className={'preview' + (fill ? ' fill' : '') + (docked ? ' docked' : '')}>
       <div className="preview-head">
+        {docked && (
+          <button className="tb" title={t('بازگشت به فهرست')} onClick={onClose}>
+            <ChevronRightIcon />
+          </button>
+        )}
         {onNavImage && (
           <button className="tb" title={t(t('تصویر قبلی (←)'))} onClick={() => onNavImage(-1)}>
             <ChevronRightIcon />
@@ -202,9 +226,11 @@ export function PreviewPanel({
             <ChevronLeftIcon />
           </button>
         )}
-        <button className="tb" title={t(t('بستن پیش‌نمایش (F3)'))} onClick={onClose}>
-          <XIcon size={12} />
-        </button>
+        {!docked && (
+          <button className="tb" title={t(t('بستن پیش‌نمایش (F3)'))} onClick={onClose}>
+            <XIcon size={12} />
+          </button>
+        )}
       </div>
 
       {musicOpen ? (
@@ -257,11 +283,14 @@ export function PreviewPanel({
                 />
               ))}
             {data?.kind === 'audio' && (
-              <audio
-                className="preview-media"
-                controls
-                src={mediaUrl(entry.path, `${Math.round(entry.mtime)}-${entry.size}`)}
-              />
+              <div className="preview-audio">
+                {cover && <img className="preview-cover" src={cover} alt="" />}
+                <audio
+                  className="preview-media"
+                  controls
+                  src={mediaUrl(entry.path, `${Math.round(entry.mtime)}-${entry.size}`)}
+                />
+              </div>
             )}
             {data?.kind === 'video' &&
               (pv?.kind === 'ready' ? (

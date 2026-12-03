@@ -241,7 +241,8 @@ export function EpubReader({ path, titlebar, titlebarButtons, titlebarSide, dock
         <span className="pill epub-percent">{fa(Math.round(fraction * 100))}٪</span>
         {docked && (
           <button className="tb" title={t('بازگشت به فهرست')} onClick={() => onClose?.()}>
-            {document.documentElement.dir === 'rtl' ? <ChevronRightIcon /> : <ChevronLeftIcon />}
+            {/* back: mirrored by CSS in LTR (dir-arrow) */}
+            <ChevronRightIcon />
           </button>
         )}
         {!docked && titlebar === 'app' && (

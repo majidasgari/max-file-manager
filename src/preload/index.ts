@@ -61,6 +61,8 @@ contextBridge.exposeInMainWorld('api', {
   walk: (dir: string, opts: unknown) => ipcRenderer.invoke('fs:walk', dir, opts),
   dupes: (dir: string) => ipcRenderer.invoke('fs:dupes', dir),
   archive: (p: string) => ipcRenderer.invoke('fs:archive', p),
+  archiveExtractOne: (archive: string, name: string) =>
+    ipcRenderer.invoke('fs:archiveExtractOne', { archive, name }),
   registerHotkey: (accel: string) => ipcRenderer.invoke('hotkey:register', accel),
   wineTakeover: (on: boolean, autostart = false) => ipcRenderer.invoke('wine:takeover', on, autostart),
   platform: process.platform,

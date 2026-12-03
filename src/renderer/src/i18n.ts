@@ -1204,6 +1204,9 @@ const EN: Record<string, string> = {
   'در حافظه کپی شد': 'Copied to the clipboard',
   'در حال اجرا': 'running',
   'در حال استخراج…': 'Extracting…',
+  'فایل فقط برای نمایش استخراج شد؛ تغییراتش در آرشیو ذخیره نمی‌شود':
+    'The file was extracted for viewing only; changes are not written back to the archive',
+  'یک فایل داخل آرشیو انتخاب کن': 'Select a file inside the archive',
   'در حال اعمال…': 'Applying…',
   'در حال ساخت PDF…': 'Building the PDF…',
   'در حال ساخت آرشیو…': 'Creating the archive…',
@@ -1289,8 +1292,8 @@ const EN: Record<string, string> = {
   'کتاب الکترونیکی': 'E-books',
   'ویرایشگرهای توکار': 'Built-in editors',
   'باز کردن در همان پنجره': 'Open in this window',
-  'همهٔ نمایشگرها و ویرایشگرها (PDF، متن و Markdown، آفیس، ODF، کد، EPUB، ویدئو و موسیقی) در پنل کنارِ همان پنجره باز می‌شوند، نه در پنجرهٔ جداگانه':
-    'Every viewer and editor (PDF, text and Markdown, Office, ODF, code, EPUB, video and music) opens in the side panel of this window instead of its own window',
+  'همهٔ نمایشگرها و ویرایشگرها (PDF، متن و Markdown، آفیس، ODF، کد، EPUB، تصویر، ویدئو، موسیقی و پلی‌لیست) در همان پنجره باز می‌شوند، نه در پنجرهٔ جداگانه':
+    'Every viewer and editor (PDF, text and Markdown, Office, ODF, code, EPUB, images, video, music and playlists) opens in this window instead of its own window',
   'خوانندهٔ EPUB (Foliate)': 'EPUB reader (Foliate)',
   'دوبار کلیک روی فایل‌های epub یک پنجرهٔ خواندن با فهرست فصل‌ها، پیمایش صفحه و نوار پیشرفت باز می‌کند؛ محتوای اسکریپتی کتاب اجرا نمی‌شود':
     'Double-clicking an epub opens a reader window with the table of contents, page navigation and a progress bar; scripted book content is never executed',
