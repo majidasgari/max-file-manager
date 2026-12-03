@@ -817,8 +817,10 @@ export function Pane(props: Props) {
                   onClick={(ev) => {
                     // the second click of a double-click opens the editor instead of navigating again
                     if (ev.detail > 1) return
-                    // clicking the folder we are already in edits the path; a parent crumb navigates
-                    if (c.path === cur) {
+                    // clicking the folder we are already in edits the path; a parent crumb navigates.
+                    // Inside an archive the tab still points at the real folder while the pane shows
+                    // the ZIP, so that click must leave the archive instead of editing the field.
+                    if (c.path === cur && !pane.archive) {
                       startAddrEdit(c.path)
                       return
                     }
