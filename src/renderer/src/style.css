@@ -8032,6 +8032,40 @@ button.bd-row:hover {
   min-height: 0;
   display: flex;
 }
+
+/* ---------- optional Monaco code window ---------- */
+.codewin {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  background: var(--panel);
+}
+.codewin-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.code-editor {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.code-host {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.code-host.hidden {
+  display: none;
+}
+/* Monaco paints its own surfaces; only the scrollbar corners need the panel colour */
+.code-host .monaco-editor,
+.code-host .monaco-editor-background,
+.code-host .monaco-editor .margin {
+  background-color: var(--panel);
+}
 .office-xlsx-foot {
   display: flex;
   align-items: center;

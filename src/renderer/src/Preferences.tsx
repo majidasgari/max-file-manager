@@ -1654,6 +1654,12 @@ export function Preferences({
                 t('پیش‌نمایش و ویرایش سریع فایل‌های csv و tsv در جدول مجازی با جست‌وجو و ذخیرهٔ مستقیم'),
                 check(prefs.csvEditor, 'csvEditor')
               )}
+              <div className="pref-group">{t('کد و اسکریپت')}</div>
+              {row(
+                t('ویرایشگر کد (Monaco)'),
+                t('دوبار کلیک روی فایل‌های برنامه‌نویسی (js, ts, py, c, cpp, java, go, rs, sh, json, yaml, xml و…) پنجرهٔ Monaco را با رنگ‌آمیزی و تکمیل کد باز می‌کند؛ «ذخیره» روی همان فایل می‌نویسد'),
+                check(prefs.codeEditor, 'codeEditor')
+              )}
               <div className="pref-group">{t('تصویر و گالری')}</div>
               {row(
                 t('قالب ذخیرهٔ تصویر'),

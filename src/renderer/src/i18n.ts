@@ -1278,6 +1278,14 @@ const EN: Record<string, string> = {
   'ویدئو': 'Video',
   'ویرایش پیوند': 'Edit the link',
   'ویرایش کد': 'Edit code',
+  'ویرایش کد…': 'Edit code…',
+  'کد و اسکریپت': 'Code and scripts',
+  'ویرایشگر کد (Monaco)': 'Code editor (Monaco)',
+  'دوبار کلیک روی فایل‌های برنامه‌نویسی (js, ts, py, c, cpp, java, go, rs, sh, json, yaml, xml و…) پنجرهٔ Monaco را با رنگ‌آمیزی و تکمیل کد باز می‌کند؛ «ذخیره» روی همان فایل می‌نویسد':
+    'Double-clicking a programming file (js, ts, py, c, cpp, java, go, rs, sh, json, yaml, xml, …) opens Monaco with syntax colouring and completion; Save writes over the same file',
+  'پیش‌نویس ذخیره‌نشده از {at} پیدا شد': 'An unsaved draft from {at} was found',
+  'تغییرات این فایل ذخیره نشده است. پیش از بستن ذخیره شود؟':
+    'This file has unsaved changes. Save it before closing?',
   'ویرایشگر بصری': 'Visual editor',
   'ویرایشگر بصری باز نشد؛ از حالت «متن» استفاده کن': 'The visual editor did not start; use the “Text” mode',
   'پاراگراف': 'Paragraph',

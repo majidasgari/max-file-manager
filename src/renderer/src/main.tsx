@@ -1,4 +1,4 @@
-import { StrictMode } from 'react'
+import { StrictMode, Suspense, lazy } from 'react'
 import { createRoot } from 'react-dom/client'
 import 'vazirmatn/Vazirmatn-Variable-font-face.css'
 import App from './App'
@@ -10,6 +10,12 @@ import { StandalonePdf } from './StandalonePdf'
 import { StandaloneOffice } from './StandaloneOffice'
 import './style.css'
 import { refreshUserFonts, registerBundledFonts } from './fonts'
+
+// Monaco is a large chunk and only ever used by its own window, so it must stay out of every
+// window's boot path; that is why the whole code window is lazy instead of just the engine.
+const StandaloneCode = lazy(() =>
+  import('./StandaloneCode').then((m) => ({ default: m.StandaloneCode }))
+)
 
 // Bundled faces are declared before the first paint; imported ones arrive a tick later.
 registerBundledFonts()
@@ -24,6 +30,7 @@ const musicWindow = params.get('music') === '1'
 const videoWindow = params.get('video') === '1'
 const pdfWindow = params.get('pdf') === '1'
 const officeWindow = params.get('office') === '1'
+const codeWindow = params.get('code') === '1'
 
 const screen = portal ? (
   <PortalPicker />
@@ -39,6 +46,10 @@ const screen = portal ? (
   <StandalonePdf path={viewerPath} />
 ) : officeWindow ? (
   <StandaloneOffice path={viewerPath} />
+) : codeWindow ? (
+  <Suspense fallback={<div className="boot">…</div>}>
+    <StandaloneCode path={viewerPath} />
+  </Suspense>
 ) : (
   <App />
 )

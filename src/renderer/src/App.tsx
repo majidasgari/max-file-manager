@@ -112,6 +112,7 @@ import {
   enabledOfficeKind,
   openAction,
   paneEntries,
+  opensInCode,
   opensInEditor,
   orderEntries,
   parsePlaylist,
@@ -2025,6 +2026,12 @@ export default function App() {
       void api.app.openViewer('office', e.path)
       return
     }
+    // the optional Monaco editor: programming files get their own window as well (remote paths
+    // included, since the text IPC already reads and writes them; an archive member cannot)
+    if (prefs.codeEditor && !panes?.[i].archive && opensInCode(e)) {
+      void api.app.openViewer('code', e.path)
+      return
+    }
     // thumbnail („gallery") view opens the viewer/editor in its own window, so the file manager
     // stays visible behind it; the list keeps the inline editor and the in-window gallery
     if (viewOf(i) === 'grid' && isImage(e.ext)) {
@@ -3089,6 +3096,9 @@ export default function App() {
       case 'officeEdit':
         if (path && !isRemotePath(path)) void api.app.openViewer('office', path)
         break
+      case 'codeEdit':
+        if (path) void api.app.openViewer('code', path)
+        break
       case 'openNewWindow':
         if (path) {
           const picked = entryOf(active, path)
@@ -3550,6 +3560,9 @@ export default function App() {
         csv: prefs.csvEditor
       })
         ? [{ id: 'officeEdit', label: t('ویرایش سند آفیس…'), icon: <DocIcon /> } as MenuItem]
+        : []),
+      ...(prefs.codeEditor && entry && opensInCode(entry)
+        ? [{ id: 'codeEdit', label: t('ویرایش کد…'), icon: <CodeIcon /> } as MenuItem]
         : []),
       ...(extractQuick.length
         ? ([{ sep: true }, ...extractQuick, { sep: true }] as MenuItem[])

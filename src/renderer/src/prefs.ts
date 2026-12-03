@@ -84,6 +84,8 @@ export type Prefs = {
   odfEditor: boolean
   /** نمایشگر/ویرایشگر جدول CSV/TSV (Glide Data Grid) */
   csvEditor: boolean
+  /** the optional Monaco editor for programming files (its own window) */
+  codeEditor: boolean
   columns: ColId[]
   /** pixel width per optional column; a missing entry uses the built-in width */
   colWidths: Record<string, number>
@@ -351,6 +353,7 @@ export const DEFAULTS: Prefs = {
   officeEditor: false,
   odfEditor: false,
   csvEditor: false,
+  codeEditor: false,
   columns: ['type', 'size', 'date'],
   colWidths: {},
   gridMeta: ['size'],
@@ -728,6 +731,7 @@ export function mergePrefs(
     officeEditor: p.officeEditor === true,
     odfEditor: p.odfEditor === true,
     csvEditor: p.csvEditor === true,
+    codeEditor: p.codeEditor === true,
     pdfSplit:
       typeof p.pdfSplit === 'number' && Number.isFinite(p.pdfSplit)
         ? Math.min(0.8, Math.max(0.25, p.pdfSplit))

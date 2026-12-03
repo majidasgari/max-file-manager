@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { setLang } from './i18n.ts'
 import test from 'node:test'
-import {clock, seekTarget, errText, childPathIn, defaultSubtitleTrack, thumbUrl, audioTargets, baseName, cleanMarkNames, crumbs, dirOf, enabledOfficeKind, extOfPath, groupEntries, isAbsolutePath, isIgnoredName, isNavigablePath, isRemotePath, fa, fileUri, fmtDate, fmtSize, groupLabel, joinPath, kindOf, matchCustomCommand, mediaUrl, menuTargets, modeString, navIndex, officeKindOf, openAction, opensInEditor, orderEntries, parsePlaylist, isPlaylistName, archiveBrowseAllowed, archiveStemName, isZipName, normalizePath, permLevel, permMode, planRename, reorderItem, sidewaysMove, sortEntries, terminalDir, toJalali, typeLabel, downloadUrl, archiveChildren, paneEntries} from './format.ts'
+import {clock, seekTarget, errText, childPathIn, defaultSubtitleTrack, thumbUrl, audioTargets, baseName, cleanMarkNames, codeLanguageOf, crumbs, dirOf, enabledOfficeKind, extOfPath, groupEntries, isAbsolutePath, isIgnoredName, isNavigablePath, isRemotePath, fa, fileUri, fmtDate, fmtSize, groupLabel, joinPath, kindOf, matchCustomCommand, mediaUrl, menuTargets, modeString, navIndex, officeKindOf, openAction, opensInCode, opensInEditor, orderEntries, parsePlaylist, isPlaylistName, archiveBrowseAllowed, archiveStemName, isZipName, normalizePath, permLevel, permMode, planRename, reorderItem, sidewaysMove, sortEntries, terminalDir, toJalali, typeLabel, downloadUrl, archiveChildren, paneEntries} from './format.ts'
 
 type Entry = {
   name: string
@@ -823,4 +823,24 @@ test('extOfPath follows the last dot, not the first one in a folder', () => {
   assert.equal(extOfPath('C:\\docs\\a.b\\deck.PPTX'), 'pptx')
   assert.equal(extOfPath('/tmp/README'), '')
   assert.equal(extOfPath('/tmp/.hidden'), '')
+})
+
+test('codeLanguageOf: the programming files Monaco edits, and only those', () => {
+  assert.equal(codeLanguageOf('/src/app.tsx'), 'typescript')
+  assert.equal(codeLanguageOf('C:\\work\\main.CPP'), 'cpp')
+  assert.equal(codeLanguageOf('script.PY'), 'python')
+  assert.equal(codeLanguageOf('/etc/hosts.json'), 'json')
+  assert.equal(codeLanguageOf('/proj/Cargo.toml'), 'ini')
+  assert.equal(codeLanguageOf('/x/Dockerfile'), 'dockerfile')
+  assert.equal(codeLanguageOf('/x/notes.md'), null)
+  assert.equal(codeLanguageOf('/x/photo.gif'), null)
+  assert.equal(codeLanguageOf('/x/README'), null)
+  assert.equal(opensInCode(e('data.json', false, 2, 0, 'json')), true)
+  assert.equal(opensInCode(e('folder.ts', true, 0, 0, 'ts')), false)
+})
+
+test('opensInCode: a component file is code, its folder is not', () => {
+  assert.equal(opensInCode({ dir: false, name: 'Pane.tsx' }), true)
+  assert.equal(opensInCode({ dir: true, name: 'Pane.tsx' }), false)
+  assert.equal(opensInCode({ dir: false, name: 'notes.txt' }), false)
 })

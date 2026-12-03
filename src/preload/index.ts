@@ -361,7 +361,7 @@ contextBridge.exposeInMainWorld('api', {
     },
     launchPath: () => ipcRenderer.invoke('app:launchPath'),
     version: () => ipcRenderer.invoke('app:version'),
-    openViewer: (kind: 'gallery' | 'editor' | 'music' | 'video' | 'pdf' | 'office', file: string) =>
+    openViewer: (kind: 'gallery' | 'editor' | 'music' | 'video' | 'pdf' | 'office' | 'code', file: string) =>
       ipcRenderer.invoke('app:openViewer', { kind, path: file }),
     setWallpaper: (p: string, fillMode?: string) =>
       ipcRenderer.invoke('app:setWallpaper', p, fillMode),

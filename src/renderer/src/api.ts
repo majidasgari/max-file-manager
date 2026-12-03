@@ -1006,7 +1006,7 @@ export type Api = {
     version(): Promise<string>
     /** open the image viewer, text editor, music player, video, PDF or office window */
     openViewer(
-      kind: 'gallery' | 'editor' | 'music' | 'video' | 'pdf' | 'office',
+      kind: 'gallery' | 'editor' | 'music' | 'video' | 'pdf' | 'office' | 'code',
       path: string
     ): Promise<{ ok: true } | { error: string }>
     /** KDE/Plasma only: make an image the desktop background, optionally with a `-f` fill mode */

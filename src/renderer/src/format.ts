@@ -367,6 +367,66 @@ export function enabledOfficeKind(
   return opts.office ? kind : null
 }
 
+/**
+ * Programming files the optional Monaco window edits, keyed by extension to a Monaco language id.
+ * The set is explicit on purpose: `monaco` also tokenizes markdown and plain text, and those stay
+ * in the built-in text editor.
+ */
+const CODE_LANG: Record<string, string> = {
+  js: 'javascript', mjs: 'javascript', cjs: 'javascript', jsx: 'javascript', es6: 'javascript',
+  ts: 'typescript', tsx: 'typescript', mts: 'typescript', cts: 'typescript',
+  py: 'python', pyw: 'python', pyi: 'python', rpy: 'python',
+  rb: 'ruby', gemspec: 'ruby', rake: 'ruby',
+  php: 'php', php4: 'php', php5: 'php', phtml: 'php',
+  java: 'java', kt: 'kotlin', kts: 'kotlin', scala: 'scala', sc: 'scala', sbt: 'scala',
+  c: 'c', h: 'c', cpp: 'cpp', cc: 'cpp', cxx: 'cpp', hpp: 'cpp', hh: 'cpp', hxx: 'cpp',
+  ipp: 'cpp', ino: 'cpp',
+  cs: 'csharp', csx: 'csharp', cake: 'csharp',
+  go: 'go', rs: 'rust', rlib: 'rust', swift: 'swift', dart: 'dart',
+  sh: 'shell', bash: 'shell', zsh: 'shell', ksh: 'shell', fish: 'shell',
+  ps1: 'powershell', psm1: 'powershell', psd1: 'powershell',
+  bat: 'bat', cmd: 'bat',
+  lua: 'lua', pl: 'perl', pm: 'perl', r: 'r',
+  sql: 'sql', graphql: 'graphql', gql: 'graphql',
+  proto: 'proto', tf: 'hcl', tfvars: 'hcl', hcl: 'hcl',
+  json: 'json', jsonc: 'json', json5: 'json', jsonl: 'json',
+  yaml: 'yaml', yml: 'yaml',
+  // Monaco has no TOML tokenizer; the ini one highlights the same `key = value` shape
+  toml: 'ini', ini: 'ini', cfg: 'ini', conf: 'ini', properties: 'ini', env: 'ini',
+  editorconfig: 'ini',
+  xml: 'xml', xsd: 'xml', xsl: 'xml', xslt: 'xml', plist: 'xml', csproj: 'xml', xaml: 'xml',
+  props: 'xml', targets: 'xml',
+  html: 'html', htm: 'html', xhtml: 'html', vue: 'html', svelte: 'html', astro: 'html',
+  css: 'css', scss: 'scss', sass: 'scss', less: 'less',
+  ex: 'elixir', exs: 'elixir',
+  clj: 'clojure', cljs: 'clojure', cljc: 'clojure', edn: 'clojure',
+  fs: 'fsharp', fsi: 'fsharp', fsx: 'fsharp',
+  jl: 'julia', vb: 'vb', vbs: 'vb', pas: 'pascal', pp: 'pascal',
+  sol: 'sol', coffee: 'coffeescript', scm: 'scheme', ss: 'scheme', rkt: 'scheme',
+  tcl: 'tcl', m: 'objective-c', mm: 'objective-c',
+  asm: 'mips', s: 'mips',
+  hbs: 'handlebars', jade: 'pug', pug: 'pug', twig: 'twig',
+  sv: 'systemverilog', svh: 'systemverilog'
+}
+
+/** Extension-less files Monaco does know by name. */
+const CODE_NAME: Record<string, string> = {
+  dockerfile: 'dockerfile',
+  containerfile: 'dockerfile'
+}
+
+/** Monaco language id for a file name or path, or `null` when it is not a code file. */
+export function codeLanguageOf(nameOrPath: string): string | null {
+  const name = baseName(nameOrPath).toLowerCase()
+  if (CODE_NAME[name]) return CODE_NAME[name]
+  const i = name.lastIndexOf('.')
+  return i > 0 ? CODE_LANG[name.slice(i + 1)] ?? null : null
+}
+
+/** Whether a double click may hand this file to the optional Monaco window. */
+export const opensInCode = (e: Pick<Entry, 'dir' | 'name'>): boolean =>
+  !e.dir && codeLanguageOf(e.name) !== null
+
 /** The extension of a path (no dot, lowercase); `''` when there is none. */
 export const extOfPath = (p: string): string => {
   const name = baseName(p)

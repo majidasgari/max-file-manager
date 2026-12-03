@@ -176,6 +176,7 @@ the UI uses (`name, path, dir, size, mtime, ext, mode, uid, gid, nlink, w, h`).
 | `tab` | `action` (`new`,`close`,`next`,`prev`,`reopen`,`select`,`rename`,`lock`,`color`), `pane?`, `path?`, `name?`, `color?`, `on?` | tab management |
 | `bookmark` | `action` (`add`,`remove`,`toggle`,`list`), `path?` | sidebar bookmarks |
 | `open_editor` | `path?` | built-in editor (selection fallback) |
+| `open_code` | `path` | the optional Monaco code window for a programming file |
 | `open_gallery` | `path?`, `pane?` | image gallery |
 | `open_preview` | `on`, `path?` | side preview panel |
 | `properties_dialog` | `path?` | properties sheet |

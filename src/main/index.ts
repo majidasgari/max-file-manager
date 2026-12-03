@@ -916,10 +916,10 @@ function windowIcon(): string | undefined {
  * only ever changes the window/title icon. A missing PNG falls back to the app icon.
  */
 function standaloneIcon(
-  kind: 'gallery' | 'editor' | 'music' | 'video' | 'pdf' | 'office'
+  kind: 'gallery' | 'editor' | 'music' | 'video' | 'pdf' | 'office' | 'code'
 ): string | undefined {
-  // the office window is a document editor like the text editor, so it shares that icon
-  return iconFile(`icon-${kind === 'office' ? 'editor' : kind}`) ?? windowIcon()
+  // the office and code windows are document editors like the text editor, so they share that icon
+  return iconFile(`icon-${kind === 'office' || kind === 'code' ? 'editor' : kind}`) ?? windowIcon()
 }
 
 const portalServer = new PortalServer({
@@ -1231,7 +1231,7 @@ let lastMusicState: unknown = null
 const durationCache = new Map<string, { mtime: number; dur: number }>()
 
 const STANDALONE_SIZE: Record<
-  'gallery' | 'editor' | 'music' | 'video' | 'pdf' | 'office',
+  'gallery' | 'editor' | 'music' | 'video' | 'pdf' | 'office' | 'code',
   { w: number; h: number; minW: number; minH: number }
 > = {
   gallery: { w: 1100, h: 760, minW: 520, minH: 380 },
@@ -1239,11 +1239,12 @@ const STANDALONE_SIZE: Record<
   music: { w: 1080, h: 660, minW: 760, minH: 460 },
   video: { w: 1200, h: 780, minW: 720, minH: 420 },
   pdf: { w: 1220, h: 880, minW: 760, minH: 480 },
-  office: { w: 1280, h: 900, minW: 760, minH: 520 }
+  office: { w: 1280, h: 900, minW: 760, minH: 520 },
+  code: { w: 1180, h: 840, minW: 640, minH: 420 }
 }
 
 function openStandalone(
-  kind: 'gallery' | 'editor' | 'music' | 'video' | 'pdf' | 'office',
+  kind: 'gallery' | 'editor' | 'music' | 'video' | 'pdf' | 'office' | 'code',
   file: string
 ): { ok: true } | { error: string } {
   try {
@@ -1326,7 +1327,9 @@ function openStandalone(
             ? { pdf: '1', path: file }
             : kind === 'office'
               ? { office: '1', path: file }
-              : { [kind === 'gallery' ? 'gallery' : 'editor']: '1', path: file }
+              : kind === 'code'
+                ? { code: '1', path: file }
+                : { [kind === 'gallery' ? 'gallery' : 'editor']: '1', path: file }
     const devUrl = process.env['ELECTRON_RENDERER_URL']
     if (devUrl) {
       const url = new URL(devUrl)
@@ -2642,6 +2645,11 @@ app.whenReady().then(async () => {
         const st = (await readState()) ?? {}
         return { marks: Array.isArray(st.marks) ? st.marks : [] }
       }
+      case 'open_code': {
+        const p = String(args.path ?? '')
+        if (!isRemotePath(p) && !path.isAbsolute(p)) throw new Error('bad_path')
+        return openStandalone('code', p)
+      }
       case 'command':
       case 'goto':
       case 'select':
@@ -3131,7 +3139,9 @@ app.whenReady().then(async () => {
               ? 'pdf'
               : a?.kind === 'office'
                 ? 'office'
-                : 'gallery'
+                : a?.kind === 'code'
+                  ? 'code'
+                  : 'gallery'
     // the music window is also a view of the playlist, so an empty path is legitimate there
     if (!isRemotePath(p) && !path.isAbsolute(p) && !(kind === 'music' && p === '')) {
       return { error: 'bad_path' }
