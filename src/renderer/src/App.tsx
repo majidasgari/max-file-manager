@@ -4594,11 +4594,14 @@ export default function App() {
       onClose={() => setEditor(null)}
       onNote={setNote}
       onSaved={() => void load(active, tabOf(panes![active]))}
+      pdfSplit={prefs.pdfSplit}
+      onPdfSplit={(share) => updatePrefs({ pdfSplit: share })}
     />
   ) : previewOn && !gallery && !editorMax && !settingsOpen ? (
     <PreviewPanel
       entry={entryOf(active, previewPath) ?? null}
       maxKB={prefs.previewMaxKB}
+      pdfEditor={prefs.pdfEditor}
       onOpen={(p) => openExternal(p)}
       onClose={() => setPreviewOn(false)}
       onNote={setNote}
@@ -4640,6 +4643,8 @@ export default function App() {
           onClose={() => setEditor(null)}
           onNote={setNote}
           onSaved={() => void load(active, tabOf(panes![active]))}
+          pdfSplit={prefs.pdfSplit}
+          onPdfSplit={(share) => updatePrefs({ pdfSplit: share })}
         />
       )}
       <header

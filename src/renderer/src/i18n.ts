@@ -668,6 +668,8 @@ const EN: Record<string, string> = {
   'نام فیلتر': 'Filter name',
   'ذخیره': 'Save',
   'PDF': 'PDF',
+  'PDF در کنار متن': 'PDF beside the text',
+  'تغییر عرض PDF': 'Resize the PDF pane',
   'PDF ذخیره شد': 'PDF saved',
   'ذخیره نشد': 'Could not save',
   'ویرایش PDF…': 'Edit PDF…',

@@ -76,6 +76,8 @@ export type Prefs = {
   dualSplit: number
   /** the optional EmbedPDF editor for PDFs (annotations saved back into the file) */
   pdfEditor: boolean
+  /** share of the editor's PDF half when the split pane shows the PDF (0.25–0.8) */
+  pdfSplit: number
   columns: ColId[]
   /** pixel width per optional column; a missing entry uses the built-in width */
   colWidths: Record<string, number>
@@ -339,6 +341,7 @@ export const DEFAULTS: Prefs = {
   sideWidth: 0.5,
   dualSplit: 0.5,
   pdfEditor: false,
+  pdfSplit: 0.5,
   columns: ['type', 'size', 'date'],
   colWidths: {},
   gridMeta: ['size'],
@@ -713,6 +716,10 @@ export function mergePrefs(
     tabShape: p.tabShape === 'pill' ? 'pill' : 'classic',
     layout: p.layout === 'single' ? 'single' : 'dual',
     pdfEditor: p.pdfEditor === true,
+    pdfSplit:
+      typeof p.pdfSplit === 'number' && Number.isFinite(p.pdfSplit)
+        ? Math.min(0.8, Math.max(0.25, p.pdfSplit))
+        : 0.5,
     sidebar: p.sidebar === 'float' ? 'float' : 'docked',
     sidebarOpen: p.sidebarOpen !== false,
     sidebarWidth:

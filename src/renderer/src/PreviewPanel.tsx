@@ -14,6 +14,7 @@ import { highlightCode, langFor } from './highlight'
 import { VideoPlayer } from './VideoPlayer'
 import { usePlayerOpen } from './use-player-open'
 import { musicState, subscribeMusic } from './music'
+import { PdfPreview } from './PdfPreview'
 
 /** The player's own chunk, fetched the first time it opens: a disabled module has no UI code loaded. */
 const MusicPanel = lazy(() => import('./MusicPlayer').then((m) => ({ default: m.MusicPlayer })))
@@ -32,6 +33,8 @@ type Props = {
   onNote?(msg: string): void
   /** text previews stop at this size */
   maxKB?: number
+  /** when the optional PDF editor is on, the preview uses the same EmbedPDF module */
+  pdfEditor?: boolean
 }
 
 const MAX_INLINE_IMAGE = 8_000_000
@@ -45,7 +48,8 @@ export function PreviewPanel({
   onGallery,
   onOpen,
   onClose,
-  onNote
+  onNote,
+  pdfEditor
 }: Props) {
   const [rawData, setData] = useState<Preview | null>(null)
   /** which file the payload belongs to: a render between selection and fetch must not reuse it */
@@ -191,7 +195,8 @@ export function PreviewPanel({
             className={
               'preview-body' +
               (data?.kind === 'text' ? ' text' : '') +
-              (data?.kind === 'video' ? ' video' : '')
+              (data?.kind === 'video' ? ' video' : '') +
+              (data?.kind === 'pdf' && pdfEditor ? ' pdf-body' : '')
             }
             onDoubleClick={() => imageIndex && onGallery?.()}
           >
@@ -205,15 +210,23 @@ export function PreviewPanel({
             {data?.kind === 'image' && entry.size >= MAX_INLINE_IMAGE && (
               <div className="preview-empty">{t(t('تصویر بزرگ است؛ برای دیدن بازش کن'))}</div>
             )}
-            {data?.kind === 'pdf' && (
-              <iframe
-                className="preview-pdf"
-                // the viewer honours these fragment hints; without zoom the page renders tiny
-                key={pdfBoot}
-                src={`${mediaUrl(entry.path, `${Math.round(entry.mtime)}-${entry.size}`)}#zoom=page-width&view=FitH&t=${pdfBoot}`}
-                title={entry.name}
-              />
-            )}
+            {data?.kind === 'pdf' &&
+              (pdfEditor ? (
+                <PdfPreview
+                  key={entry.path}
+                  path={entry.path}
+                  stamp={`${entry.mtime}:${entry.size}`}
+                  readOnly
+                />
+              ) : (
+                <iframe
+                  className="preview-pdf"
+                  // the viewer honours these fragment hints; without zoom the page renders tiny
+                  key={pdfBoot}
+                  src={`${mediaUrl(entry.path, `${Math.round(entry.mtime)}-${entry.size}`)}#zoom=page-width&view=FitH&t=${pdfBoot}`}
+                  title={entry.name}
+                />
+              ))}
             {data?.kind === 'audio' && (
               <audio
                 className="preview-media"

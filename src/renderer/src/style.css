@@ -4633,6 +4633,27 @@ html[data-rounded='0'] .app {
 .ed-body.split .ed-code {
   flex: 1 1 50%;
 }
+.ed-body.split .ed-visual {
+  flex: 1 1 50%;
+  min-width: 0;
+}
+/* the docked markdown viewer: the same rendered body, read-only and full height */
+.ed-shell.ed-viewer .ed-viewer-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 14px 18px;
+}
+.ed-shell.ed-viewer .ed-head {
+  flex: none;
+}
+
+/* the PDF half: a fixed share (prefs.pdfSplit) the user drags at `.ed-vsplit` */
+.ed-body.pdf-split .ed-code,
+.ed-body.pdf-split .ed-visual {
+  flex: 1 1 0;
+  min-width: 0;
+}
 .ed-md {
   flex: 1 1 50%;
   overflow: auto;
@@ -7911,6 +7932,27 @@ button.bd-row:hover {
   color: var(--dim);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
+}
+
+/* ---------- read-only PDF module (side preview, markdown split) ---------- */
+.pdf-preview {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+.preview-body.pdf-body {
+  padding: 0;
+  align-items: stretch;
+  justify-content: stretch;
+}
+.ed-body.split .ed-pdf {
+  flex: 1 1 50%;
+  min-width: 0;
+  overflow: hidden;
+  border-inline-start: 1px solid var(--line);
+  background: var(--panel);
 }
 
 /* ---------- optional PDF editor window ---------- */

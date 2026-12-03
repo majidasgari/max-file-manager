@@ -156,6 +156,8 @@ export function StandaloneEditor({ path }: { path: string }) {
         onClose={() => void api.window.close()}
         onNote={say}
         onSaved={() => undefined}
+        pdfSplit={prefs.pdfSplit}
+        onPdfSplit={(share) => void api.state.patchPrefs({ pdfSplit: share })}
       />
       {/* the editor header has no caption buttons; this window needs them to be closable */}
       {prefs.titlebar === 'app' && (
