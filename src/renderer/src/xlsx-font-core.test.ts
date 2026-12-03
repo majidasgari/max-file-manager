@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { strToU8, zipSync } from 'fflate'
-import { workbookFontNames } from './xlsx-font-core.ts'
+import { mergeFontChoices, pickFallbackFamily, workbookFontNames } from './xlsx-font-core.ts'
 
 test('workbookFontNames: cell fonts and theme typefaces, deduped', () => {
   const files = {
@@ -31,4 +31,21 @@ test('workbookFontNames: theme placeholders are ignored and the list is capped',
   assert.equal(names.length, 24)
   assert.equal(names[0], 'F0')
   assert.ok(!names.includes('+mn-lt'))
+})
+
+test('mergeFontChoices: puts current first, then packaged, then system, deduped case-insensitively', () => {
+  const merged = mergeFontChoices(
+    ['Arial', 'Calibri'],
+    ['arial', 'B Nazanin', 'Vazirmatn'],
+    'Tahoma'
+  )
+  assert.deepEqual(merged, ['Tahoma', 'Arial', 'Calibri', 'B Nazanin', 'Vazirmatn'])
+})
+
+test('pickFallbackFamily: chooses the first installed candidate case-insensitively', () => {
+  assert.equal(
+    pickFallbackFamily(['Amiri', 'vazirmatn', 'DejaVu Sans'], ['IRANSans', 'Vazirmatn', 'DejaVu Sans']),
+    'vazirmatn'
+  )
+  assert.equal(pickFallbackFamily(['Arial'], ['Vazirmatn', 'DejaVu Sans']), null)
 })
