@@ -846,6 +846,7 @@ const EN: Record<string, string> = {
   'گوشه‌های گرد پنجره': 'Rounded window corners',
   'سیستم = قاب سیستم‌عامل، برنامه = نوار خود اپ': 'system = the OS frame, app = the app’s own bar',
   'فقط با تایتل‌بار برنامه ممکن است': 'Only available with the app title bar',
+  'ویندوز گوشه‌ها را خودش گرد می‌کند': 'Windows rounds the corners itself',
   'یادآوری: کلیدها همه جا کار می‌کنند مگر داخل کادر متن': 'Shortcuts work everywhere except inside text fields',
   'هیچ کلیدی تعارض ندارد': 'No conflicting shortcuts',
   'بایت': 'B',

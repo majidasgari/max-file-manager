@@ -604,7 +604,11 @@ export function Preferences({
               )}
               {row(
                 t('گوشه‌های گرد پنجره'),
-                prefs.titlebar === 'system' ? t('فقط با تایتل‌بار برنامه ممکن است') : null,
+                prefs.titlebar === 'system'
+                  ? t('فقط با تایتل‌بار برنامه ممکن است')
+                  : api.platform === 'win32'
+                    ? t('ویندوز گوشه‌ها را خودش گرد می‌کند')
+                    : null,
                 <label className="check">
                   <input
                     type="checkbox"

@@ -749,9 +749,11 @@ export default function App() {
     }
   }, [tabPathsKey, tabIconTick])
 
-  // rounded corners are CSS on a transparent frameless window; nothing else can round it
+  // rounded corners are CSS on a transparent frameless window; nothing else can round it.
+  // Windows rounds the window itself (DWM) and that window is opaque, so the CSS radius must stay
+  // off there — otherwise the corners outside it would show the window colour.
   useEffect(() => {
-    const on = chrome.customTitlebar && chrome.rounded
+    const on = chrome.customTitlebar && chrome.rounded && api.platform !== 'win32'
     document.documentElement.dataset.rounded = on ? '1' : '0'
     document.documentElement.style.setProperty('--chrome-h', chrome.customTitlebar ? '36px' : '0px')
     // layout switches are plain CSS hooks: the document element carries the choice, style.css reacts

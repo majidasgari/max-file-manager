@@ -1084,7 +1084,10 @@ function ensureTray(labels: { show: string; quit: string }): void {
 
 function createWindow(): BrowserWindow {
   const frameless = chrome.customTitlebar
-  const transparent = frameless && chrome.rounded
+  // Windows rounds a frameless window itself (DWM) and only an opaque one keeps the caption
+  // behaviour a title bar must have: double-click to maximize/restore, snap layouts, resize
+  // borders. Transparency is therefore reserved for the platforms with no other way to round.
+  const transparent = frameless && chrome.rounded && process.platform !== 'win32'
   const saved = readBounds()
   const w = new BrowserWindow({
     title: 'Max. File Manager',
