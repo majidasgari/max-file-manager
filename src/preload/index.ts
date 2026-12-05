@@ -286,6 +286,12 @@ contextBridge.exposeInMainWorld('api', {
       ipcRenderer.on('app:open-path', fn)
       return () => ipcRenderer.removeListener('app:open-path', fn)
     },
+    /** macOS Edit menu accelerator with no text field focused: run the app's file command */
+    onEditCommand: (cb: (id: string) => void) => {
+      const fn = (_e: unknown, id: string) => cb(id)
+      ipcRenderer.on('app:edit', fn)
+      return () => ipcRenderer.removeListener('app:edit', fn)
+    },
     launchPath: () => ipcRenderer.invoke('app:launchPath'),
     openViewer: (kind: 'gallery' | 'editor', file: string) =>
       ipcRenderer.invoke('app:openViewer', { kind, path: file }),

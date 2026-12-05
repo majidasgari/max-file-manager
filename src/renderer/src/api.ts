@@ -778,6 +778,8 @@ export type Api = {
   }
   app: {
     onOpenPath(cb: (p: string) => void): () => void
+    /** macOS Edit menu accelerator with no text field focused: run the app's file command */
+    onEditCommand(cb: (id: string) => void): () => void
     /** the path the process was launched with (null when started normally) */
     launchPath(): Promise<string | null>
     /** open the image viewer or the text editor in its own window */

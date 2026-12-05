@@ -3765,7 +3765,26 @@ export default function App() {
       }
     }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    // macOS matches the Edit menu accelerators before the page, so ⌘C/⌘X/⌘V/⌘A/⌘Z never reach
+    // `onKey`. With no text field focused the menu sends the key here and it is the same file
+    // command as before; inside a field the menu already ran the native editing command.
+    const offEdit = api.app.onEditCommand((id) => {
+      const map: Record<string, CommandId> = {
+        copy: 'copyFiles',
+        cut: 'cutFiles',
+        paste: 'paste',
+        selectAll: 'selectAll',
+        undo: 'undo'
+      }
+      const cmd = map[id]
+      if (!cmd) return
+      if (editor || gallery || menu || columnMenu || marksMenu || markRowMenu || sortMenu || settingsOpen || openWith || propsFor || breakdownFor || confirmAsk || syncOpen) return
+      RUN[cmd]()
+    })
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      offEdit()
+    }
   })
 
   if (!panes) {

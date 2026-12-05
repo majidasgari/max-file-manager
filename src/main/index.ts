@@ -906,11 +906,56 @@ function applyFullscreen(w: BrowserWindow, on: boolean): void {
   else w.setFullScreen(on)
 }
 
+type EditCommand = 'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'selectAll'
+
 /**
- * The macOS menu bar. Electron's default menu also installs an Edit menu whose ⌘C/⌘X/⌘V/⌘A/⌘Z
- * accelerators are matched *before* the page — so they did nothing in the file list while the
- * app's own file commands never saw the key. This menu keeps only what macOS needs (app menu and
- * window menu) and owns ⌃⌘F itself, because the default "Toggle Full Screen" item called the
+ * macOS refuses ⌘C/⌘X/⌘V/⌘A/⌘Z inside a text field unless the application menu declares them,
+ * but a menu accelerator is matched *before* the page — a plain role would swallow the file
+ * manager's own copy/cut/paste/select-all/undo. So ask the page what has focus and route the key
+ * down the right path: native editing when a field (or a text selection) owns it, otherwise the
+ * app's file command over `app:edit`.
+ */
+async function runMacEditCommand(id: EditCommand): Promise<void> {
+  const w = BrowserWindow.getFocusedWindow() ?? win
+  if (!w || w.isDestroyed()) return
+  const wc = w.webContents
+  let state: { editable: boolean; selection: boolean } = { editable: false, selection: false }
+  try {
+    state = await wc.executeJavaScript(
+      `(() => {
+        const el = document.activeElement
+        const editable = !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)
+        const sel = window.getSelection()
+        return { editable, selection: !!sel && !sel.isCollapsed && sel.toString().length > 0 }
+      })()`,
+      true
+    )
+  } catch {
+    return
+  }
+  if (w.isDestroyed() || !state || typeof state !== 'object') return
+  if (state.editable) {
+    if (id === 'undo') wc.undo()
+    else if (id === 'redo') wc.redo()
+    else if (id === 'cut') wc.cut()
+    else if (id === 'copy') wc.copy()
+    else if (id === 'paste') wc.paste()
+    else wc.selectAll()
+    return
+  }
+  // selected text in a preview/reader is still text, not a file selection
+  if ((id === 'copy' || id === 'cut') && state.selection) {
+    wc.copy()
+    return
+  }
+  wc.send('app:edit', id)
+}
+
+/**
+ * The macOS menu bar. Electron's default menu installs an Edit menu with the standard editing
+ * shortcuts, but its accelerators are matched before the page, so the app's own file commands
+ * never saw the key. This menu keeps the app and window roles, owns the edit keys itself
+ * (see runMacEditCommand) and owns ⌃⌘F, because the default "Toggle Full Screen" item called the
  * native full screen that a transparent window cannot enter.
  */
 function installMacMenu(): void {
@@ -922,9 +967,29 @@ function installMacMenu(): void {
     applyFullscreen(w, on)
     w.webContents.send('window:fullscreen-state', on)
   }
+  const edit = (label: string, accelerator: string, id: EditCommand) => ({
+    label,
+    accelerator,
+    click: () => {
+      void runMacEditCommand(id)
+    }
+  })
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
       { role: 'appMenu' },
+      {
+        label: 'Edit',
+        submenu: [
+          edit('Undo', 'CmdOrCtrl+Z', 'undo'),
+          edit('Redo', 'Shift+CmdOrCtrl+Z', 'redo'),
+          { type: 'separator' },
+          edit('Cut', 'CmdOrCtrl+X', 'cut'),
+          edit('Copy', 'CmdOrCtrl+C', 'copy'),
+          edit('Paste', 'CmdOrCtrl+V', 'paste'),
+          { type: 'separator' },
+          edit('Select All', 'CmdOrCtrl+A', 'selectAll')
+        ]
+      },
       {
         label: 'View',
         submenu: [
