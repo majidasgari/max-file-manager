@@ -200,7 +200,13 @@ import { conflictOf, type ConflictPolicy } from '../shared/conflict.ts'
 import { BUNDLED_FONTS } from '../shared/fonts.ts'
 import { PortalServer, type PortalRequestData } from './portal.ts'
 import { installPortal, portalInstalled, uninstallPortal } from './portal-install.ts'
-import { handleAppProtocol, handleZetaProtocol, installZetaOffice, zetaStatus } from './zetaoffice.ts'
+import {
+  handleAppProtocol,
+  handleZetaProtocol,
+  installZetaOffice,
+  verifyZetaOffice,
+  zetaStatus
+} from './zetaoffice.ts'
 
 // mfm:// serves local files to <img> so the renderer never gets a filesystem API.
 protocol.registerSchemesAsPrivileged([
@@ -1277,6 +1283,13 @@ async function winIconFile(source: string, dir: string): Promise<string> {
 const senderWindow = (e: Electron.IpcMainInvokeEvent): BrowserWindow | null =>
   BrowserWindow.fromWebContents(e.sender) ?? win
 
+/**
+ * Execution/install IPC belongs to the app's top-level frame only. A subframe (the ODF engine,
+ * a preview, a future embed) must never be able to ask main to run a binary or install code.
+ */
+const fromMainFrame = (e: Electron.IpcMainInvokeEvent): boolean =>
+  !!e.senderFrame && e.senderFrame === e.sender.mainFrame
+
 /** Track the standalone viewer/editor/music windows so quitting closes them too. */
 const childWindows = new Set<BrowserWindow>()
 /**
@@ -1480,6 +1493,8 @@ app.whenReady().then(async () => {
     })
   }
   void initPlayer()
+  // re-hash a runtime left by an older build before anything is allowed to serve it
+  void verifyZetaOffice()
   // the office font picker sees fonts the person imported through the app as well as the system's
   setUserFontDir(path.join(app.getPath('userData'), 'fonts'))
   // A FileManager1 service file left by another build — a checkout that has since moved, or a path
@@ -1934,13 +1949,15 @@ app.whenReady().then(async () => {
   ipcMain.handle('wine:takeover', (_e, on: boolean, autostart: boolean) =>
     winETakeover(on === true, autostart === true)
   )
-  ipcMain.handle('app:runScript', (_e, a: { command?: string; path?: string; dir?: string }) => {
+  ipcMain.handle('app:runScript', (e, a: { command?: string; path?: string; dir?: string }) => {
+    if (!fromMainFrame(e)) return { error: 'forbidden' }
     if (isRemotePath(a?.path ?? '') || isRemotePath(a?.dir ?? '')) {
       return { error: 'a remote folder cannot run a local script; copy the files down first' }
     }
     return runScriptCommand(a)
   })
-  ipcMain.handle('app:runCustomCommand', (_e, a: { command?: string; path?: string }) => {
+  ipcMain.handle('app:runCustomCommand', (e, a: { command?: string; path?: string }) => {
+    if (!fromMainFrame(e)) return { error: 'forbidden' }
     if (isRemotePath(a?.path ?? '')) return { error: 'a remote file cannot be opened by a local command' }
     return runCustomCommand(String(a?.command ?? ''), String(a?.path ?? ''))
   })
@@ -3196,7 +3213,9 @@ app.whenReady().then(async () => {
     }
   })
   ipcMain.handle('zeta:status', () => zetaStatus())
-  ipcMain.handle('zeta:install', () => installZetaOffice())
+  ipcMain.handle('zeta:install', (e) =>
+    fromMainFrame(e) ? installZetaOffice() : { ...zetaStatus(), error: 'forbidden' }
+  )
   /**
    * The office engines only shape with bytes a resolver gives them. These two answer with the
    * machine's own fonts: a family list for the picker and one selected face at a time. The
@@ -3314,7 +3333,8 @@ app.whenReady().then(async () => {
   })
 
   /** A file the user marked executable: run it as itself, even when it is neither a script nor an AppImage. */
-  ipcMain.handle('shell:run', async (_e, p: string) => {
+  ipcMain.handle('shell:run', async (e, p: string) => {
+    if (!fromMainFrame(e)) return { error: 'forbidden' }
     if (typeof p !== 'string' || !path.isAbsolute(p)) return { error: 'bad_path' }
     const st = await fs.stat(p).catch(() => null)
     if (!st?.isFile() || (st.mode & 0o111) === 0) return { error: 'not_executable' }
@@ -3328,7 +3348,8 @@ app.whenReady().then(async () => {
   })
 
   /** Windows: an elevated start — UAC decides, and a refusal comes back as an error. */
-  ipcMain.handle('apps:runAdmin', (_e, p: string) => {
+  ipcMain.handle('apps:runAdmin', (e, p: string) => {
+    if (!fromMainFrame(e)) return { error: 'forbidden' }
     if (typeof p !== 'string' || !path.isAbsolute(p)) return { error: 'bad_path' }
     return runFileAsAdmin(p)
   })

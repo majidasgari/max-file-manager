@@ -4,12 +4,15 @@ import { api } from './api'
 import { baseName, fa } from './format'
 import { saveOffice, type OfficeDocHandle, type OfficeDocProps } from './office-shared'
 
-const ZETA_BASE =
-  typeof window !== 'undefined' && window.location.protocol === 'mfm-app:'
-    ? 'mfm-app://app/__zetaoffice__'
-    : 'mfm-zeta://app'
+/**
+ * The engine never shares the app's origin: `mfm-zeta://app` is a different, standard origin
+ * from `mfm-app://app`, so the downloaded runtime cannot reach the renderer's DOM or `window.api`
+ * even though it is allowed to run scripts and use SharedArrayBuffer.
+ */
+const ZETA_BASE = 'mfm-zeta://app'
 const ZETA_ORIGIN = new URL(ZETA_BASE).origin
-const ZETA_HOST_URL = `${ZETA_BASE}/odf-host.html`
+const ZETA_PARENT_ORIGIN = typeof window !== 'undefined' ? window.location.origin : ''
+const ZETA_HOST_URL = `${ZETA_BASE}/odf-host.html?parent=${encodeURIComponent(ZETA_PARENT_ORIGIN)}`
 
 type ZetaState = {
   installed: boolean
@@ -48,6 +51,7 @@ export default forwardRef<OfficeDocHandle, OfficeDocProps>(function OfficeOdf(
   useEffect(() => {
     const onMessage = (ev: MessageEvent): void => {
       if (ev.source !== frameRef.current?.contentWindow) return
+      if (ev.origin !== ZETA_ORIGIN) return
       const msg = ev.data as { type?: string; dirty?: boolean; bytes?: Uint8Array; message?: string } | null
       if (!msg || typeof msg !== 'object') return
 
@@ -177,6 +181,7 @@ export default forwardRef<OfficeDocHandle, OfficeDocProps>(function OfficeOdf(
         ref={frameRef}
         src={ZETA_HOST_URL}
         allow="cross-origin-isolated"
+        sandbox="allow-scripts allow-same-origin"
         title={baseName(path)}
         style={{
           width: '100%',

@@ -5,10 +5,20 @@
  * the top-level document and the worker/WASM origin are cross-origin isolated (COOP + COEP).
  */
 import { app, BrowserWindow } from 'electron'
-import { createWriteStream, existsSync, promises as fs } from 'node:fs'
+import { ZETA_CDN, ZETA_FILES, ZETA_MANIFEST } from './zeta-pin.ts'
+import { createHash, randomBytes } from 'node:crypto'
+import {
+  createReadStream,
+  createWriteStream,
+  existsSync,
+  readFileSync,
+  statSync,
+  promises as fs
+} from 'node:fs'
 import https from 'node:https'
 import path from 'node:path'
-import { pipeline } from 'node:stream/promises'
+import { Transform } from 'node:stream'
+import { finished, pipeline } from 'node:stream/promises'
 import { createBrotliDecompress, createGunzip } from 'node:zlib'
 
 const MIME: Record<string, string> = {
@@ -33,8 +43,7 @@ const ISOLATION_HEADERS: Record<string, string> = {
   'Cross-Origin-Resource-Policy': 'cross-origin'
 }
 
-const ZETA_CDN = 'https://cdn.zetaoffice.net/zetaoffice_latest/'
-const ZETA_FILES = ['soffice.js', 'soffice.wasm', 'soffice.data', 'soffice.data.js.metadata'] as const
+const VERIFIED_MARKER = '.verified.json'
 
 export type ZetaStatus = {
   installed: boolean
@@ -44,25 +53,107 @@ export type ZetaStatus = {
   error: string
 }
 
+type VerifiedManifest = {
+  manifest: string
+  files: Record<string, { size: number; mtimeMs: number }>
+}
+
 let downloading = false
 let progressBytes = 0
 let totalBytes = 0
 let lastError = ''
 let activeDownload: Promise<ZetaStatus> | null = null
+const verifying = new Map<string, Promise<boolean>>()
+
+function markerPath(dir: string): string {
+  return path.join(dir, VERIFIED_MARKER)
+}
+
+function readMarker(dir: string): VerifiedManifest | null {
+  try {
+    const raw = JSON.parse(readFileSync(markerPath(dir), 'utf8')) as VerifiedManifest
+    return raw && raw.manifest === ZETA_MANIFEST ? raw : null
+  } catch {
+    return null
+  }
+}
+
+/** Cheap check: the pinned manifest and every file's size/mtime still match the marker. */
+function verifiedSync(dir: string): boolean {
+  const marker = readMarker(dir)
+  if (!marker) return false
+  for (const f of ZETA_FILES) {
+    try {
+      const st = statSync(path.join(dir, f.name))
+      const seen = marker.files[f.name]
+      if (!st.isFile() || st.size !== f.size || !seen) return false
+      if (seen.size !== st.size || seen.mtimeMs !== st.mtimeMs) return false
+    } catch {
+      return false
+    }
+  }
+  return true
+}
+
+function hasRuntime(dir: string): boolean {
+  return ZETA_FILES.every((f) => {
+    try {
+      const st = statSync(path.join(dir, f.name))
+      return st.isFile() && st.size === f.size
+    } catch {
+      return false
+    }
+  })
+}
+
+async function sha256File(file: string): Promise<string> {
+  const hash = createHash('sha256')
+  for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer)
+  return hash.digest('hex')
+}
+
+/**
+ * Re-hashes an existing runtime once (a fresh install, an upgrade from the old unchecked
+ * downloader, or a file that changed on disk) and writes the marker only when every byte
+ * matches the pin. Called at startup and before the protocol serves a runtime asset.
+ */
+export function verifyZetaOffice(dir = zetaOfficeDir()): Promise<boolean> {
+  if (verifiedSync(dir)) return Promise.resolve(true)
+  const current = verifying.get(dir)
+  if (current) return current
+  const run = (async () => {
+    if (!hasRuntime(dir)) return false
+    const files: Record<string, { size: number; mtimeMs: number }> = {}
+    for (const f of ZETA_FILES) {
+      const file = path.join(dir, f.name)
+      const st = await fs.stat(file).catch(() => null)
+      if (!st?.isFile() || st.size !== f.size) return false
+      if ((await sha256File(file)) !== f.sha256) return false
+      files[f.name] = { size: st.size, mtimeMs: st.mtimeMs }
+    }
+    await fs
+      .writeFile(markerPath(dir), JSON.stringify({ manifest: ZETA_MANIFEST, files }), 'utf8')
+      .catch(() => undefined)
+    return true
+  })().finally(() => {
+    verifying.delete(dir)
+  })
+  verifying.set(dir, run)
+  return run
+}
 
 export function zetaOfficeDir(): string {
   const userDir = path.join(app.getPath('userData'), 'zetaoffice')
-  if (ZETA_FILES.every((f) => existsSync(path.join(userDir, f)))) return userDir
+  if (verifiedSync(userDir)) return userDir
   if (!app.isPackaged) {
     const devDir = path.join(app.getAppPath(), 'resources', 'zetaoffice')
-    if (ZETA_FILES.every((f) => existsSync(path.join(devDir, f)))) return devDir
+    if (verifiedSync(devDir)) return devDir
   }
   return userDir
 }
 
 export function zetaStatus(): ZetaStatus {
-  const dir = zetaOfficeDir()
-  const installed = ZETA_FILES.every((f) => existsSync(path.join(dir, f)))
+  const installed = verifiedSync(zetaOfficeDir())
   return {
     installed,
     downloading,
@@ -79,67 +170,87 @@ function broadcastStatus(): void {
   }
 }
 
-function downloadFile(url: string, dest: string, onBytes: (n: number) => void): Promise<void> {
+function get(url: string): Promise<import('node:http').IncomingMessage> {
   return new Promise((resolve, reject) => {
     https
       .get(url, (res) => {
-        if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        const location = res.headers.location
+        if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && location) {
           res.resume()
-          void downloadFile(res.headers.location, dest, onBytes).then(resolve, reject)
+          void get(new URL(location, url).toString()).then(resolve, reject)
           return
         }
-        if (res.statusCode !== 200) {
-          res.resume()
-          reject(new Error(`HTTP ${res.statusCode ?? 0} for ${path.basename(dest)}`))
-          return
-        }
-        const len = Number(res.headers['content-length'] ?? 0)
-        if (Number.isFinite(len) && len > 0) {
-          totalBytes += len
-          broadcastStatus()
-        }
-        res.on('data', (chunk: Buffer) => {
-          onBytes(chunk.length)
-        })
-        const enc = (res.headers['content-encoding'] ?? '').toLowerCase()
-        const out = createWriteStream(dest)
-        const stream =
-          enc === 'br'
-            ? pipeline(res, createBrotliDecompress(), out)
-            : enc === 'gzip'
-              ? pipeline(res, createGunzip(), out)
-              : pipeline(res, out)
-        void stream.then(resolve, reject)
+        resolve(res)
       })
       .on('error', reject)
   })
 }
 
+async function downloadFile(
+  url: string,
+  dest: string,
+  onBytes: (n: number) => void
+): Promise<void> {
+  const res = await get(url)
+  if (res.statusCode !== 200) {
+    res.resume()
+    throw new Error(`HTTP ${res.statusCode ?? 0} for ${path.basename(dest)}`)
+  }
+  const enc = String(res.headers['content-encoding'] ?? '').toLowerCase()
+  const out = createWriteStream(dest)
+  const tap = (stream: NodeJS.ReadableStream): void => {
+    stream.on('data', (chunk: Buffer) => onBytes(chunk.length))
+  }
+  let body: NodeJS.ReadableStream = res
+  if (enc === 'br') body = res.pipe(createBrotliDecompress())
+  else if (enc === 'gzip') body = res.pipe(createGunzip())
+  res.on('error', (e) => out.destroy(e))
+  body.on('error', (e) => out.destroy(e))
+  tap(body)
+  body.pipe(out)
+  await finished(out)
+}
+
 export function installZetaOffice(): Promise<ZetaStatus> {
   if (activeDownload) return activeDownload
-  const current = zetaStatus()
-  if (current.installed) return Promise.resolve(current)
 
   downloading = true
   progressBytes = 0
-  totalBytes = 0
+  totalBytes = ZETA_FILES.reduce((n, f) => n + f.size, 0)
   lastError = ''
   broadcastStatus()
 
-  activeDownload = (async () => {
+  const job = (async (): Promise<ZetaStatus> => {
     const dir = path.join(app.getPath('userData'), 'zetaoffice')
     await fs.mkdir(dir, { recursive: true })
     try {
-      for (const name of ZETA_FILES) {
-        const finalPath = path.join(dir, name)
-        if (existsSync(finalPath)) continue
+      if (verifiedSync(dir)) return zetaStatus()
+      for (const f of ZETA_FILES) {
+        const finalPath = path.join(dir, f.name)
         const partPath = `${finalPath}.part`
-        await downloadFile(`${ZETA_CDN}${name}`, partPath, (n) => {
+        await fs.rm(partPath, { force: true }).catch(() => undefined)
+        if (verifiedSync(dir) || (existsSync(finalPath) && (await sha256File(finalPath)) === f.sha256)) {
+          progressBytes += f.size
+          broadcastStatus()
+          continue
+        }
+        await downloadFile(`${ZETA_CDN}${f.name}`, partPath, (n) => {
           progressBytes += n
           broadcastStatus()
         })
+        if ((await sha256File(partPath)) !== f.sha256) {
+          await fs.rm(partPath, { force: true }).catch(() => undefined)
+          throw new Error(`integrity check failed: ${f.name}`)
+        }
         await fs.rename(partPath, finalPath)
       }
+      const files: Record<string, { size: number; mtimeMs: number }> = {}
+      for (const f of ZETA_FILES) {
+        const st = await fs.stat(path.join(dir, f.name))
+        if (!st.isFile() || st.size !== f.size) throw new Error(`unexpected size: ${f.name}`)
+        files[f.name] = { size: st.size, mtimeMs: st.mtimeMs }
+      }
+      await fs.writeFile(markerPath(dir), JSON.stringify({ manifest: ZETA_MANIFEST, files }), 'utf8')
       lastError = ''
     } catch (e) {
       lastError = e instanceof Error ? e.message : String(e)
@@ -150,16 +261,18 @@ export function installZetaOffice(): Promise<ZetaStatus> {
     }
     return zetaStatus()
   })()
-
-  return activeDownload
+  activeDownload = job
+  return job
 }
 
 const ODF_HOST_HTML = `<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self' mfm-zeta: mfm-app:; script-src 'self' mfm-zeta: mfm-app: blob: 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; worker-src 'self' mfm-zeta: mfm-app: blob:; connect-src 'self' mfm-zeta: mfm-app: blob: data:; style-src 'self' 'unsafe-inline';" />
-    <style>
+    <!-- The Emscripten/Qt runtime evaluates one generated string at startup. It is allowed only
+         in this hash-pinned, sandboxed origin (mfm-zeta://app), never in the app origin. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' blob: 'nonce-__ZETA_NONCE__' 'unsafe-eval' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' blob: data:; style-src 'self' 'nonce-__ZETA_NONCE__'; img-src 'self' data:;" />
+    <style nonce="__ZETA_NONCE__">
       html, body {
         margin: 0;
         padding: 0;
@@ -179,19 +292,29 @@ const ODF_HOST_HTML = `<!doctype html>
       }
     </style>
   </head>
-  <body onselectstart="event.preventDefault()">
-    <canvas id="qtcanvas" contenteditable="true" oncontextmenu="event.preventDefault()"></canvas>
-    <script>
+  <body>
+    <canvas id="qtcanvas" contenteditable="true"></canvas>
+    <script nonce="__ZETA_NONCE__">
       'use strict';
       const canvas = document.getElementById('qtcanvas');
       canvas.addEventListener('wheel', (e) => e.preventDefault(), { passive: false });
+      canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+      document.addEventListener('selectstart', (e) => e.preventDefault());
 
       const base = new URL('./', location.href).href;
+      // The parent is the app window; only that origin may receive document bytes.
+      const parentOrigin = (() => {
+        const raw = new URLSearchParams(location.search).get('parent') || '';
+        // only the app origin (or the Vite dev server) may receive document bytes
+        if (raw === 'mfm-app://app') return raw;
+        if (/^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(raw)) return raw;
+        return 'mfm-app://app';
+      })();
       let thrPort = null;
       let currentFile = '';
 
       const reportErr = (msg) => {
-        window.parent.postMessage({ type: 'zeta:error', message: String(msg) }, '*');
+        window.parent.postMessage({ type: 'zeta:error', message: String(msg) }, parentOrigin);
       };
       window.addEventListener('error', (e) => reportErr(e.message || e.error || 'Script error'));
       window.addEventListener('unhandledrejection', (e) => reportErr(e.reason || 'Unhandled rejection'));
@@ -230,7 +353,7 @@ const ODF_HOST_HTML = `<!doctype html>
             FS.writeFile('/tmp/office/' + currentFile, new Uint8Array(msg.bytes));
             thrPort.postMessage({ cmd: 'load', filename: currentFile, readOnly: !!msg.readOnly });
           } catch (e) {
-            window.parent.postMessage({ type: 'zeta:error', message: String(e && e.message ? e.message : e) }, '*');
+            window.parent.postMessage({ type: 'zeta:error', message: String(e && e.message ? e.message : e) }, parentOrigin);
           }
         } else if (msg.type === 'zeta:save') {
           thrPort.postMessage({ cmd: 'save' });
@@ -245,30 +368,30 @@ const ODF_HOST_HTML = `<!doctype html>
           thrPort.onmessage = (e) => {
             const d = e.data || {};
             if (d.cmd === 'thr_running') {
-              window.parent.postMessage({ type: 'zeta:ready' }, '*');
+              window.parent.postMessage({ type: 'zeta:ready' }, parentOrigin);
             } else if (d.cmd === 'ui_ready') {
               window.dispatchEvent(new Event('resize'));
               setTimeout(() => {
                 window.dispatchEvent(new Event('resize'));
-                window.parent.postMessage({ type: 'zeta:loaded' }, '*');
+                window.parent.postMessage({ type: 'zeta:loaded' }, parentOrigin);
               }, 350);
             } else if (d.cmd === 'dirty') {
-              window.parent.postMessage({ type: 'zeta:dirty', dirty: true }, '*');
+              window.parent.postMessage({ type: 'zeta:dirty', dirty: true }, parentOrigin);
             } else if (d.cmd === 'saved') {
               try {
                 const bytes = FS.readFile('/tmp/office/' + currentFile);
-                window.parent.postMessage({ type: 'zeta:saved', bytes: new Uint8Array(bytes) }, '*');
+                window.parent.postMessage({ type: 'zeta:saved', bytes: new Uint8Array(bytes) }, parentOrigin);
               } catch (err) {
-                window.parent.postMessage({ type: 'zeta:error', message: String(err && err.message ? err.message : err) }, '*');
+                window.parent.postMessage({ type: 'zeta:error', message: String(err && err.message ? err.message : err) }, parentOrigin);
               }
             } else if (d.cmd === 'error') {
-              window.parent.postMessage({ type: 'zeta:error', message: String(d.message || 'ZetaOffice error') }, '*');
+              window.parent.postMessage({ type: 'zeta:error', message: String(d.message || 'ZetaOffice error') }, parentOrigin);
             }
           };
         });
       };
       s.onerror = () => {
-        window.parent.postMessage({ type: 'zeta:error', message: 'Failed to load ZetaOffice runtime (soffice.js)' }, '*');
+        window.parent.postMessage({ type: 'zeta:error', message: 'Failed to load ZetaOffice runtime (soffice.js)' }, parentOrigin);
       };
       document.body.appendChild(s);
     </script>
@@ -342,7 +465,8 @@ export async function handleZetaProtocol(req: Request): Promise<Response> {
   const name = path.posix.basename(url.pathname)
 
   if (name === 'odf-host.html') {
-    return new Response(ODF_HOST_HTML, {
+    const nonce = randomBytes(16).toString('base64')
+    return new Response(ODF_HOST_HTML.replaceAll('__ZETA_NONCE__', nonce), {
       status: 200,
       headers: { 'content-type': MIME['.html'], ...ISOLATION_HEADERS }
     })
@@ -367,6 +491,10 @@ export async function handleZetaProtocol(req: Request): Promise<Response> {
   if (!allowed.has(name)) {
     return new Response('not found', { status: 404 })
   }
+  // never hand a runtime to the renderer before its bytes match the pinned manifest
+  if (!(await verifyZetaOffice())) {
+    return new Response('ZetaOffice runtime failed its integrity check', { status: 403 })
+  }
 
   const filePath = path.join(zetaOfficeDir(), name)
   const bytes = await fs.readFile(filePath).catch(() => null)
@@ -385,9 +513,6 @@ export async function handleZetaProtocol(req: Request): Promise<Response> {
 
 export async function handleAppProtocol(req: Request, rendererDir: string): Promise<Response> {
   const url = new URL(req.url)
-  if (url.pathname.startsWith('/__zetaoffice__/')) {
-    return handleZetaProtocol(req)
-  }
   let rel = decodeURIComponent(url.pathname).replace(/^\/+/, '')
   if (!rel || rel.endsWith('/')) rel = 'index.html'
   const resolved = path.resolve(rendererDir, rel)
