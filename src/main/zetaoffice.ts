@@ -213,6 +213,7 @@ async function downloadFile(
 
 export function installZetaOffice(): Promise<ZetaStatus> {
   if (activeDownload) return activeDownload
+  if (verifiedSync(zetaOfficeDir())) return Promise.resolve(zetaStatus())
 
   downloading = true
   progressBytes = 0
