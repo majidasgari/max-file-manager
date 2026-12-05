@@ -51,7 +51,14 @@ export function physicalKey(code: string | undefined): string {
 }
 
 const keyOf = (ev: KeyboardEvent): string => {
-  if (ev.key === ' ') return 'Space'
+  if (ev.code === 'Space' || ev.key === ' ') return 'Space'
+  // macOS turns Option+letter into a dead key ("Dead", the acute-accent composer) or into a
+  // special character (Option+1 = ¡). A shortcut is about the physical position, exactly like
+  // the non-Latin layout case below, or Option+E could never be bound.
+  if (ev.key === 'Dead' || ev.altKey) {
+    const physical = physicalKey(ev.code)
+    if (physical) return physical
+  }
   if (ev.key.length === 1) {
     // non-Latin (Persian «ز» for C, Persian digit «۱» for 1): the accelerator is the position
     if (ev.key.charCodeAt(0) > 0x7f) {
@@ -92,6 +99,25 @@ export function accelFromEvent(ev: KeyboardEvent): string | null {
   if (ev.altKey) bits.push('Alt')
   if (ev.shiftKey) bits.push('Shift')
   bits.push(k)
+  return bits.join('+')
+}
+
+/**
+ * The OS-wide hotkey field is not an app shortcut: Electron's globalShortcut wants the real
+ * platform modifier (`Command` on macOS, `Super` for the Windows/Linux key) and must not fold
+ * Meta into Ctrl. It also needs at least one non-Shift modifier, so ordinary typing and
+ * Backspace in the field still work; Option+E arrives as a dead key and is read by position.
+ */
+export function hotkeyAccelFromEvent(ev: KeyboardEvent, platform: string): string | null {
+  if (!ev.ctrlKey && !ev.altKey && !ev.metaKey) return null
+  const key = keyOf(ev)
+  if (!key || ['Control', 'Shift', 'Alt', 'Meta', 'CapsLock', 'Dead'].includes(key)) return null
+  const bits: string[] = []
+  if (ev.ctrlKey) bits.push('Ctrl')
+  if (ev.altKey) bits.push('Alt')
+  if (ev.shiftKey) bits.push('Shift')
+  if (ev.metaKey) bits.push(platform === 'darwin' ? 'Command' : 'Super')
+  bits.push(key)
   return bits.join('+')
 }
 

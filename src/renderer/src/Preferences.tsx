@@ -18,7 +18,7 @@ import { SettingsIcon, XIcon } from './Icons'
 import { AgentsPage } from './AgentsPage'
 import { CloudPage } from './CloudPage'
 import { COMMANDS, COMMAND_BY_ID, DEFAULT_SHORTCUTS, GROUP_ORDER, groupLabelOf, labelOf, type CommandGroup } from './commands'
-import { accelFromEvent, findConflicts, formatAccel } from './keys'
+import { accelFromEvent, findConflicts, formatAccel, hotkeyAccelFromEvent } from './keys'
 import { COLOR_THEMES } from './themes'
 import { BUNDLED_FONTS } from '../../shared/fonts.ts'
 import { getUserFonts, importUserFonts, refreshUserFonts, removeUserFont, type UserFont } from './fonts'
@@ -1863,12 +1863,28 @@ export function Preferences({
               )}
               {row(
                 t('ترکیب کلید'),
-                t('مثال: Super+E یا Ctrl+Alt+M'),
+                t(
+                  api.platform === 'darwin'
+                    ? 'کلیدها را بزن (مثلاً Option+E) یا دستی بنویس'
+                    : 'کلیدها را بزن (مثلاً Super+E) یا دستی بنویس'
+                ),
                 <input
                   className="pref-input"
                   dir="ltr"
                   value={prefs.hotkey}
+                  placeholder={api.platform === 'darwin' ? 'Option+E' : 'Super+E'}
                   onChange={(e) => onChange({ hotkey: e.target.value })}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      e.currentTarget.blur()
+                      return
+                    }
+                    const accel = hotkeyAccelFromEvent(e.nativeEvent, api.platform)
+                    if (!accel) return
+                    e.preventDefault()
+                    e.stopPropagation()
+                    onChange({ hotkey: accel })
+                  }}
                 />
               )}
               {api.platform === 'win32' &&

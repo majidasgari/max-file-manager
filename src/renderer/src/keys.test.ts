@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { accelFromEvent, findConflicts, formatAccel, matchAccel, parseAccel, systemShortcut } from './keys.ts'
+import {
+  accelFromEvent,
+  findConflicts,
+  formatAccel,
+  hotkeyAccelFromEvent,
+  matchAccel,
+  parseAccel,
+  systemShortcut
+} from './keys.ts'
 
 const ev = (o: Partial<KeyboardEvent>) => o as KeyboardEvent
 
@@ -51,6 +59,26 @@ test('accelFromEvent builds a storable string', () => {
   assert.equal(accelFromEvent(ev({ key: 'z', ctrlKey: true, shiftKey: true })), 'Ctrl+Shift+Z')
   assert.equal(accelFromEvent(ev({ key: ' ' })), 'Space')
   assert.equal(accelFromEvent(ev({ key: 'Control', ctrlKey: true })), null, 'a bare modifier is not a shortcut')
+})
+
+test('Option+E is a dead key on macOS but still binds by key position', () => {
+  // pressing Option+E reports key: "Dead", code: "KeyE" — the old keyOf returned "Dead"
+  const optionE = ev({ key: 'Dead', code: 'KeyE', altKey: true })
+  assert.equal(accelFromEvent(optionE), 'Alt+E')
+  assert.equal(hotkeyAccelFromEvent(optionE, 'darwin'), 'Alt+E')
+  assert.equal(matchAccel('Alt+E', optionE), true)
+  // Option+1 is ¡, Option+Space is a non-breaking space; both still read as positions
+  assert.equal(hotkeyAccelFromEvent(ev({ key: '¡', code: 'Digit1', altKey: true }), 'darwin'), 'Alt+1')
+  assert.equal(hotkeyAccelFromEvent(ev({ key: '\u00a0', code: 'Space', altKey: true }), 'darwin'), 'Alt+Space')
+})
+
+test('the global hotkey keeps Command/Super instead of folding them into Ctrl', () => {
+  assert.equal(hotkeyAccelFromEvent(ev({ key: 'e', code: 'KeyE', metaKey: true }), 'darwin'), 'Command+E')
+  assert.equal(hotkeyAccelFromEvent(ev({ key: 'e', code: 'KeyE', metaKey: true }), 'linux'), 'Super+E')
+  assert.equal(hotkeyAccelFromEvent(ev({ key: 'e', code: 'KeyE', metaKey: true }), 'win32'), 'Super+E')
+  // plain typing / Backspace must stay editable; a bare Shift is not a global hotkey
+  assert.equal(hotkeyAccelFromEvent(ev({ key: 'e', code: 'KeyE' }), 'darwin'), null)
+  assert.equal(hotkeyAccelFromEvent(ev({ key: 'E', code: 'KeyE', shiftKey: true }), 'darwin'), null)
 })
 
 test('formatAccel is stable and round-trips', () => {

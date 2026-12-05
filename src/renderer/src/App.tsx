@@ -1380,11 +1380,11 @@ export default function App() {
       .registerHotkey(accel)
       .then((r) => {
         if (prefs.hotkeyEnabled && !r.ok) {
-          setNote(
-            api.platform === 'win32'
-              ? `کلید ${prefs.hotkey} ثبت نشد`
-              : `کلید ${prefs.hotkey} ثبت نشد — در تنظیمات KDE به «Add Command» بده`
-          )
+          const hint =
+            api.platform === 'linux'
+              ? ` — ${t('روی X11 کار می‌کند؛ روی Wayland باید همان کلید را در تنظیمات KDE به «Add Command» بدهی (راهنما در docs/INTEGRATION.md)')}`
+              : ''
+          setNote(`${t('کلید سراسری ثبت نشد')}: ${prefs.hotkey}${hint}`)
         }
       })
   }, [prefs.hotkey, prefs.hotkeyEnabled])
