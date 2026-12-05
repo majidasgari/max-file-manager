@@ -89,6 +89,7 @@ the UI uses (`name, path, dir, size, mtime, ext, mode, uid, gid, nlink, w, h`).
 | `folder_look` | `path` | colour/icon from `.mfm.json`, Dolphin `.directory` or Windows `desktop.ini` |
 | `icons` | `theme?`, `extra[]?` | icon themes, or the icon names inside one theme |
 | `jobs_list` | – | jobs with progress |
+| `job_files` | `id` | per-file log of one transfer or delete: `copied` (rolling window with `dropped` count), `skipped` (`note: exists\|newer`) and `failed` (`note` = the error); a delete's successes are `removed` lines in the same rolling bucket |
 | `undo_depth` | – | how many transfers can still be undone |
 | `state` | – | panes, tabs, marks and preferences |
 | `mcp_status` | – | mode, port and the last 50 audit lines |
@@ -109,13 +110,15 @@ the UI uses (`name, path, dir, size, mtime, ext, mode, uid, gid, nlink, w, h`).
 | `create_file` | `dir`, `name`, `content?` | create a new file (never overwrites) |
 | `rename` | `path`, `name` | never overwrites |
 | `rename_many` | `pairs[{from,to}]` | one batch, checked as a whole |
-| `copy` / `move` | `paths[]`, `dest`, `skipExisting?`, `newerOnly?`, `limitBps?` | queued as jobs |
-| `trash` | `paths[]` | system trash |
-| `delete` | `paths[]`, `confirm: true` | permanent, refuses without confirm |
+| `copy` / `move` | `paths[]`, `dest`, `conflict?`, `skipExisting?`, `newerOnly?`, `limitBps?` | queued as jobs; `conflict` is `keep` (default, «name (2)»), `overwrite`, `skip`, or `newer`; the two old booleans still map onto it |
+| `trash` | `paths[]` | system trash; queued as a `delete` job (pausable, with progress and a per-file log) |
+| `delete` | `paths[]`, `confirm: true` | permanent, refuses without confirm; queued as a `delete` job like `trash` |
 | `symlink` | `target`, `link` | |
+| `shortcut` | `paths[]`, `where?` | `where`: `here` (same folder, default) or `desktop`; Windows writes a `.lnk` (a program gets Explorer's own shape: `notepad - Shortcut.lnk`, its folder as «Start in», the program as the icon), Linux/macOS a symlink; never overwrites |
 | `chmod` | `path`, `mode` | `0..0o7777` |
-| `extract` | `archive`, `dest`, `names[]?` | never overwrites (free name) |
-| `create_zip` | `dir`, `name`, `sources[]`, `level?` | streamed |
+| `extract` | `archive`, `dest`, `names[]?`, `password?`, `conflict?`, `subfolder?`, `symlinks?` | conflict: `keep` (default), `overwrite`, `skip`, `newer` |
+| `create_zip` | `dir`, `name`, `sources[]`, `format?`, `level?`, `method?`, `password?`, `encryption?`, `comment?` | streamed; zip levels 0–9, AES-256/192/128 or ZipCrypto |
+| `archive_verify` | `archive`, `password?`, `names[]?` | read-only CRC/HMAC check |
 | `tags_write` | `path?` \| `paths?[]`, `fields`, `cover?`, `coverFromFolder?` | merges ID3v2 into mp3 files, keeping unknown frames; an empty string clears a frame; `cover` is an absolute image path, `""`/`null` clears it, undefined leaves it alone; `coverFromFolder: true` embeds the folder's cover/folder/album/artwork image. Returns `{done, errors[]}` |
 | `tags_number` | `paths[]`, `start?` | sequential track numbers in the given order (`TRCK`), returns `{done, errors[]}` |
 | `export_listing` | `dir`, `name`, `rows[]`, `format`, `theme?` | CSV or PDF |
@@ -148,6 +151,7 @@ the UI uses (`name, path, dir, size, mtime, ext, mode, uid, gid, nlink, w, h`).
 | `search_index` | `roots[]`, `exclude[]?`, `wait?` | build the index; `wait:false` starts it and returns at once |
 | `search_clear` | – | wipe the index; **settings are kept** |
 | `prefs_set` | `patch` | validated through `mergePrefs`, written to SQLite at once |
+| `fonts_list` | – | bundled UI families, imported font files and the current `fontFamily` |
 | `settings_export` | `path?` | preferences as one JSON file (dialog when no path) |
 | `settings_import` | `path?`, `apply?` | load a JSON file and apply its preferences |
 | `open` | `path` | default application |
@@ -172,6 +176,8 @@ the UI uses (`name, path, dir, size, mtime, ext, mode, uid, gid, nlink, w, h`).
 | `tab` | `action` (`new`,`close`,`next`,`prev`,`reopen`,`select`,`rename`,`lock`,`color`), `pane?`, `path?`, `name?`, `color?`, `on?` | tab management |
 | `bookmark` | `action` (`add`,`remove`,`toggle`,`list`), `path?` | sidebar bookmarks |
 | `open_editor` | `path?` | built-in editor (selection fallback) |
+| `open_code` | `path` | the optional Monaco code window for a programming file |
+| `open_epub` | `path` | the optional EPUB reader window (local `.epub` only) |
 | `open_gallery` | `path?`, `pane?` | image gallery |
 | `open_preview` | `on`, `path?` | side preview panel |
 | `properties_dialog` | `path?` | properties sheet |
@@ -201,6 +207,22 @@ The embedded video player (`player:open/cancel/saveFrame/capabilities` and the `
 stream) deliberately gets no MCP tool: playback, seeking and cinema mode are renderer/window state,
 and FFmpeg preparation is started only by that visible player. Agents use `preview` or
 `open_preview` for the same file; `read_text`/`properties` still cover file inspection.
+
+The Windows-only menu verbs — «Run as administrator» on an `.exe`/`.msi` and «Open target folder»
+on a `.lnk` — deliberately get no MCP tool: one asks the user for elevation and the other exists to
+steer the visible pane. An agent that needs a file run reaches it through `open`, which never
+elevates; `reveal` covers the folder side.
+
+The music player adds no tool of its own either: it is renderer-only state with one `<audio>`
+element, its playlist is saved in prefs (`musicPlaylist`) and it must stay off unless the user turns
+it on. `command` with `id: "music"` opens or closes the panel through the same `RUN` table the
+`Ctrl+M` shortcut uses, and `prefs_set` with `musicPlayer` switches the module on or off.
+
+Fonts: `fonts_list` reports `bundled` (renderer assets, from `src/shared/fonts.ts`), `imported`
+(files copied into `userData/fonts`) and `current`. Choosing one is `prefs_set` with
+`{ "patch": { "fontFamily": "Inter" } }`; importing needs the native picker, so it stays a UI
+action and has no MCP tool — an agent can drop a ttf/otf/woff/woff2 into `userData/fonts`
+instead, and it is picked up on the next start.
 
 ## Storage
 

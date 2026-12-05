@@ -11,7 +11,9 @@ import {
   net,
   protocol,
   screen,
-  shell
+  session,
+  shell,
+  type Rectangle
 } from 'electron'
 import {
   createReadStream,
@@ -27,19 +29,29 @@ import path from 'node:path'
 import os from 'node:os'
 import { createHash } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
-import { extract, listArchive, createZip, type ZipLevel } from './archives.ts'
-import { targetPath } from './launch-path.ts'
+import {
+  createArchive,
+  extract,
+  isArchiveEncryption,
+  isArchiveFormat,
+  listArchive,
+  verifyArchive
+} from './archives.ts'
+import { extractMemberForView } from './archive-view.ts'
+import { openTarget } from './launch-path.ts'
 import { saveImage, saveImageAs } from './image.ts'
 import { hashMany } from './hash.ts'
 import { iconSetPaths, iconsIn, themeDirs } from './icons.ts'
 import { readNativeFolderLook } from './folderlook.ts'
 import { preview } from './preview.ts'
+import { probeMedia } from './ffmpeg.ts'
 import { parseByteRange } from './player-core.ts'
 import {
   cancelPlayerJob,
   ffmpegCapabilities,
   initPlayer,
   openPlayerFile,
+  readPlayerSubtitle,
   saveVideoFrame,
   stopPlayerJobs
 } from './player.ts'
@@ -58,25 +70,41 @@ import {
   type FolderMeta
 } from './meta.ts'
 import { htmlToPdf, readTextFile, writeTextFile } from './editor.ts'
+import { importUserFont, listUserFonts, readUserFont, removeUserFont } from './fonts.ts'
+import { clearFontCatalog, loadSystemFont, setUserFontDir, systemFontFamilies } from './font-catalog.ts'
 import { stopWinETakeover, winETakeover } from './wine-hook.ts'
 import { fitWindow } from './window-bounds.ts'
 import {
   clearDefaultFileManagerWindows,
   defaultApp,
+  fileManager1Bridge,
+  installFileManager1Service,
   isDefaultFileManager,
   isRunnableFile,
   launchApp,
   listApps,
+  migrateWindowsShellRegistration,
   mimeForPath,
   openWithDefault,
   openWithInfo,
   runFile,
+  runFileAsAdmin,
   setDefaultApp,
   setDefaultFileManager,
+  shortcutTarget,
+  startFileManager1Bridge,
   type DesktopApp
 } from './apps.ts'
 import { appIconFile } from './appicons.ts'
-import { revealFile, runCustomCommand, startFileDrag } from './desktop.ts'
+import {
+  revealFile,
+  runCustomCommand,
+  openShellNamespace,
+  WINDOWS_CONTROL_PANEL,
+  startFileDrag,
+  openSystemSettings,
+  systemSettingsCommand
+} from './desktop.ts'
 import { autoTerminal, listTerminals, openTerminal } from './terminals.ts'
 import { setDesktopWallpaper } from './wallpaper.ts'
 import { readTags, writeId3 } from './metadata.ts'
@@ -113,7 +141,7 @@ import {
   type McpMode
 } from './mcp.ts'
 import { randomBytes } from 'node:crypto'
-import { copyFilesToClipboard, releaseFileClipboard } from './fileclip.ts'
+import { copyFilesToClipboard, readClipboardFiles, releaseFileClipboard } from './fileclip.ts'
 import { diffFiles } from './sync.ts'
 import {
   cleanEncryption,
@@ -136,7 +164,8 @@ import { resticAvailable } from './sync-versions.ts'
 import { convertImages, type ConvertOpts } from './convert.ts'
 import { exportListing, type ExportRow } from './export.ts'
 import { createEngine, type JobKind, type JobOpts } from './jobs.ts'
-import { createSymlink, freeName, remove } from './ops.ts'
+import { createSymlink, freeName } from './ops.ts'
+import { createShortcuts } from './shortcut.ts'
 import { findDupes, walk, type WalkOpts } from './search.ts'
 import { breakdown, type BreakdownMode } from './breakdown.ts'
 import { listDrives, listVolumes, mountDrive, unmountDrive } from './drives.ts'
@@ -167,13 +196,18 @@ import { createRemoteCache, type RemoteCache } from './remote-cache.ts'
 import { closeFtpClients } from './remote-ftp.ts'
 import type { DirRef, Entry } from './types.ts'
 import type { ProfileDraft } from '../shared/remote-profile.ts'
+import { conflictOf, type ConflictPolicy } from '../shared/conflict.ts'
+import { BUNDLED_FONTS } from '../shared/fonts.ts'
 import { PortalServer, type PortalRequestData } from './portal.ts'
 import { installPortal, portalInstalled, uninstallPortal } from './portal-install.ts'
+import { handleAppProtocol, handleZetaProtocol, installZetaOffice, zetaStatus } from './zetaoffice.ts'
 
 // mfm:// serves local files to <img> so the renderer never gets a filesystem API.
 protocol.registerSchemesAsPrivileged([
   { scheme: 'mfm', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
-  { scheme: 'thumb', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }
+  { scheme: 'thumb', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
+  { scheme: 'mfm-app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
+  { scheme: 'mfm-zeta', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }
 ])
 
 type Chrome = { customTitlebar: boolean; rounded: boolean }
@@ -238,6 +272,19 @@ try {
 const boot = bootState()
 const bootPrefs = boot.prefs ?? {}
 
+// Plasma 6 runs kwalletd6 only; Chromium's auto-detected "kwallet" backend looks for the unversioned
+// bus name, comes up unusable, and then every stored secret reads as «not available» — the cloud token
+// (`cloud-store.ts`) and remote passwords (`remotes.ts`). Name the backend the session actually runs
+// before OSCrypt initializes; it is read once, so this has to happen before app ready.
+const kdeVersion = process.env['KDE_SESSION_VERSION']
+if (
+  process.platform === 'linux' &&
+  (kdeVersion === '5' || kdeVersion === '6') &&
+  !process.argv.some((a) => a.startsWith('--password-store'))
+) {
+  app.commandLine.appendSwitch('password-store', `kwallet${kdeVersion}`)
+}
+
 // frame/transparent are window-construction options, so the chrome choice is read before the window exists
 /**
  * One sync service for the app: saved jobs, the queue and the scheduler. It reads the jobs from the
@@ -276,7 +323,8 @@ let chrome: Chrome = {
 }
 let win: BrowserWindow | null = null
 
-const firstPath = targetPath(process.argv, app.getAppPath() || process.cwd())
+const incoming = openTarget(process.argv, app.getAppPath() || process.cwd())
+const firstPath = incoming?.kind === 'path' ? incoming.value : null
 const portalOnly = process.argv.includes('--portal-backend')
 
 // macOS hands "open this folder" over as an Apple event, not argv; queue it until the window exists
@@ -293,8 +341,10 @@ app.on('open-file', (e, p) => {
   }
 })
 
-// single instance: a second launch focuses the window and opens the path it was given
-if (bootPrefs.singleInstance !== false && !process.env['SMOKE_SHOT']) {
+// single instance: a second launch focuses the window and opens the path it was given.
+// The portal backend has no window and holds its D-Bus name for the whole session, so the lock must
+// skip it: while it owned the lock every normal launch exited silently and no window ever appeared.
+if (bootPrefs.singleInstance !== false && !process.env['SMOKE_SHOT'] && !portalOnly) {
   if (!app.requestSingleInstanceLock()) {
     // Exit synchronously: app.quit() still let `whenReady` run and bind the MCP port that the
     // first instance owns, which surfaced as EADDRINUSE + a main-process error dialog.
@@ -302,11 +352,27 @@ if (bootPrefs.singleInstance !== false && !process.env['SMOKE_SHOT']) {
   }
   app.on('second-instance', (_e, argv) => {
     if (argv.includes('--portal-backend')) void portalServer.start().catch(() => undefined)
+    const target = openTarget(argv, app.getAppPath() || process.cwd())
+    // a special folder (Control Panel, This PC…) belongs to Explorer: hand it back, leave this window alone
+    if (target?.kind === 'shell') {
+      openShellNamespace(target.value)
+      return
+    }
     if (!win || portalOnly) return
     forceForeground(win)
-    const target = targetPath(argv, app.getAppPath() || process.cwd())
-    if (target) win.webContents.send('app:open-path', target)
+    if (target) win.webContents.send('app:open-path', target.value)
   })
+}
+
+/**
+ * A shell-namespace target is not a folder this app can list, so it is never accepted: it goes back
+ * to Explorer and this launch leaves no window behind. Only reached by the process that owns the
+ * single-instance lock — a later launch forwards its argv to the running window instead, and the
+ * `second-instance` handler above delegates the same way.
+ */
+if (incoming?.kind === 'shell') {
+  openShellNamespace(incoming.value)
+  process.exit(0)
 }
 
 /** Sizes/mtimes need one stat per file; chunked so a 10k-file folder can't exhaust fds. */
@@ -329,6 +395,10 @@ async function fillStats(entries: Entry[]): Promise<void> {
 }
 
 const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'avif'])
+/** The optional office module: formats its engines (OOXML + ZetaOffice ODF) read and write. */
+const OFFICE_EXT = new Set(['docx', 'pptx', 'xlsx', 'odt', 'ods', 'odp', 'csv', 'tsv'])
+/** What the bundled office engines fetch: substitute fonts and the HarfBuzz bytecode. */
+const ASSET_EXT = new Set(['ttf', 'otf', 'woff', 'woff2', 'wasm'])
 
 async function list(dir: string, showHidden: boolean, dims = false) {
   const meta = await readMeta(dir).catch(() => null)
@@ -516,30 +586,6 @@ async function clipboardImageAny(dir: string, name: string, data: Uint8Array) {
   }
 }
 
-async function removeAnyPaths(paths: string[], permanent: boolean): Promise<{ done: number; errors: string[] }> {
-  const errors: string[] = []
-  let done = 0
-  const local: string[] = []
-  for (const p of paths) {
-    if (!isRemotePath(p)) {
-      local.push(p)
-      continue
-    }
-    try {
-      await remoteFs.remove(p)
-      done++
-    } catch (e) {
-      errors.push(`${remoteName(p)}: ${e instanceof Error ? e.message : String(e)}`)
-    }
-  }
-  if (local.length) {
-    const r = await remove(local, permanent ? {} : { trash: (p) => shell.trashItem(p) })
-    done += r.done
-    errors.push(...r.errors)
-  }
-  return { done, errors }
-}
-
 /** Serve an existing local file with the byte-range headers Chromium needs for media. */
 async function serveLocalFile(req: Request, p: string): Promise<Response> {
   const st = await fs.stat(p).catch(() => null)
@@ -549,7 +595,8 @@ async function serveLocalFile(req: Request, p: string): Promise<Response> {
     'Accept-Ranges': 'bytes',
     'Cache-Control': 'no-cache',
     // without CORS the renderer can display the image but a canvas stays tainted and cannot be saved
-    'Access-Control-Allow-Origin': '*'
+    'Access-Control-Allow-Origin': '*',
+    'Cross-Origin-Resource-Policy': 'cross-origin'
   })
   const range = parseByteRange(req.headers.get('range'), st.size)
   const head = req.method === 'HEAD'
@@ -852,11 +899,28 @@ function windowBounds(): { x: number; y: number; width: number; height: number }
   })
 }
 
-function windowIcon(): string | undefined {
-  const dev = path.join(app.getAppPath(), 'build/icon.png')
+function iconFile(name: string): string | undefined {
+  const dev = path.join(app.getAppPath(), `build/${name}.png`)
   if (existsSync(dev)) return dev
-  const packed = path.join(process.resourcesPath ?? '', 'icon.png')
+  const packed = path.join(process.resourcesPath ?? '', `${name}.png`)
   return existsSync(packed) ? packed : undefined
+}
+
+function windowIcon(): string | undefined {
+  return iconFile('icon')
+}
+
+/**
+ * Standalone windows carry their own icon so a player or editor window is recognisable in the
+ * taskbar next to the manager. Linux (X11 and Wayland through `xdg_toplevel_icon_v1`, verified on
+ * Plasma 6.6) and Windows honour a per-window icon; macOS has one Dock icon per app, so there it
+ * only ever changes the window/title icon. A missing PNG falls back to the app icon.
+ */
+function standaloneIcon(
+  kind: 'gallery' | 'editor' | 'music' | 'video' | 'pdf' | 'office' | 'code' | 'epub'
+): string | undefined {
+  // the office and code windows are document editors like the text editor, so they share that icon
+  return iconFile(`icon-${kind === 'office' || kind === 'code' ? 'editor' : kind}`) ?? windowIcon()
 }
 
 const portalServer = new PortalServer({
@@ -900,10 +964,56 @@ function forceForeground(w: BrowserWindow | null): void {
  * macOS refuses native full screen for a transparent window: `setFullScreen(true)` returns
  * without resizing anything, so ⌃⌘F looked dead. Simple full screen emulates it (the app manages
  * its own window) and works with our frameless, transparent chrome.
+ *
+ * Other window managers (KWin under some settings, Xvfb without a WM) accept `setFullScreen` but
+ * keep the frame/bounds. A frameless window placed on the display rect looks identical, so the
+ * fallback below enforces that geometry and remembers the old bounds to restore on exit.
  */
+const saved = new Map<number, Rectangle>()
+
 function applyFullscreen(w: BrowserWindow, on: boolean): void {
-  if (process.platform === 'darwin') w.setSimpleFullScreen(on)
-  else w.setFullScreen(on)
+  if (process.platform === 'darwin') {
+    w.setSimpleFullScreen(on)
+    return
+  }
+  w.setFullScreen(on)
+  setTimeout(() => {
+    if (w.isDestroyed()) return
+    let forced = false
+    if (on) {
+      const b = w.getBounds()
+      const d = screen.getDisplayMatching(b).bounds
+      const covered =
+        b.x === d.x && b.y === d.y && b.width === d.width && b.height === d.height
+      if (!w.isFullScreen() || !covered) {
+        if (!saved.has(w.id)) saved.set(w.id, b)
+        w.setBounds(d)
+        w.setAlwaysOnTop(true)
+        w.setMenuBarVisibility(false)
+        w.focus()
+        forced = true
+      }
+    } else {
+      const b = saved.get(w.id)
+      if (b) {
+        saved.delete(w.id)
+        w.setAlwaysOnTop(false)
+        w.setBounds(b)
+        w.focus()
+        forced = true
+      }
+    }
+    console.log(
+      'FULLSCREEN ' +
+        JSON.stringify({
+          on,
+          forced,
+          bounds: w.getBounds(),
+          fullscreen: w.isFullScreen(),
+          displays: screen.getAllDisplays().map((d) => d.bounds)
+        })
+    )
+  }, 260)
 }
 
 type EditCommand = 'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'selectAll'
@@ -1013,7 +1123,7 @@ function ensureTray(labels: { show: string; quit: string }): void {
       const src = windowIcon()
       const image = src ? nativeImage.createFromPath(src) : nativeImage.createEmpty()
       tray = new Tray(image.resize({ width: 22, height: 22 }))
-      tray.setToolTip('Max File Manager')
+      tray.setToolTip('Max. File Manager')
       tray.on('click', showWindow)
       tray.on('double-click', showWindow)
     } catch {
@@ -1040,10 +1150,13 @@ function ensureTray(labels: { show: string; quit: string }): void {
 
 function createWindow(): BrowserWindow {
   const frameless = chrome.customTitlebar
-  const transparent = frameless && chrome.rounded
+  // Windows rounds a frameless window itself (DWM) and only an opaque one keeps the caption
+  // behaviour a title bar must have: double-click to maximize/restore, snap layouts, resize
+  // borders. Transparency is therefore reserved for the platforms with no other way to round.
+  const transparent = frameless && chrome.rounded && process.platform !== 'win32'
   const saved = readBounds()
   const w = new BrowserWindow({
-    title: 'Max File Manager',
+    title: 'Max. File Manager',
     ...windowBounds(),
     minWidth: 780,
     minHeight: 480,
@@ -1096,7 +1209,7 @@ function createWindow(): BrowserWindow {
   w.on('unmaximize', () => w.webContents.send('window:maximized', false))
   const devUrl = process.env['ELECTRON_RENDERER_URL']
   if (devUrl) w.loadURL(devUrl)
-  else w.loadFile(path.join(__dirname, '../renderer/index.html'))
+  else w.loadURL('mfm-app://app/index.html')
   return w
 }
 
@@ -1164,22 +1277,70 @@ async function winIconFile(source: string, dir: string): Promise<string> {
 const senderWindow = (e: Electron.IpcMainInvokeEvent): BrowserWindow | null =>
   BrowserWindow.fromWebContents(e.sender) ?? win
 
-/** Track the standalone viewer/editor windows so quitting closes them too. */
+/** Track the standalone viewer/editor/music windows so quitting closes them too. */
 const childWindows = new Set<BrowserWindow>()
+/**
+ * Windows whose renderer has unsaved work. The PDF module registers its own `beforeunload`
+ * handler, which Electron honours by cancelling the close with no prompt at all; guarding here
+ * lets the window ask in its own dialog instead (save, discard, or stay).
+ */
+const closeGuards = new Set<number>()
+/** Windows whose renderer already agreed to close: the guard must not ask a second time. */
+const forcedClose = new Set<number>()
+/** One music window; a second open request brings the existing one forward. */
+let musicWindow: BrowserWindow | null = null
+/** One video window, single-instance like the music window. */
+let videoWindow: BrowserWindow | null = null
+/** Last state the player pushed, replayed to a music window that opens later. */
+let lastMusicState: unknown = null
+/** ffprobe durations by absolute path, invalidated by mtime. */
+const durationCache = new Map<string, { mtime: number; dur: number }>()
 
-function openStandalone(kind: 'gallery' | 'editor', file: string): { ok: true } | { error: string } {
+const STANDALONE_SIZE: Record<
+  'gallery' | 'editor' | 'music' | 'video' | 'pdf' | 'office' | 'code' | 'epub',
+  { w: number; h: number; minW: number; minH: number }
+> = {
+  gallery: { w: 1100, h: 760, minW: 520, minH: 380 },
+  editor: { w: 980, h: 720, minW: 520, minH: 380 },
+  music: { w: 1080, h: 660, minW: 760, minH: 460 },
+  video: { w: 1200, h: 780, minW: 720, minH: 420 },
+  pdf: { w: 1220, h: 880, minW: 760, minH: 480 },
+  office: { w: 1280, h: 900, minW: 760, minH: 520 },
+  code: { w: 1180, h: 840, minW: 640, minH: 420 },
+  epub: { w: 1040, h: 780, minW: 640, minH: 440 }
+}
+
+function openStandalone(
+  kind: 'gallery' | 'editor' | 'music' | 'video' | 'pdf' | 'office' | 'code' | 'epub',
+  file: string
+): { ok: true } | { error: string } {
   try {
+    // The player itself lives in the main window: a second music window would have no sound.
+    if (kind === 'music' && musicWindow && !musicWindow.isDestroyed()) {
+      if (musicWindow.isMinimized()) musicWindow.restore()
+      musicWindow.show()
+      musicWindow.focus()
+      return { ok: true }
+    }
+    // The video window owns its own player, so a second one would only be a duplicate window.
+    if (kind === 'video' && videoWindow && !videoWindow.isDestroyed()) {
+      if (videoWindow.isMinimized()) videoWindow.restore()
+      videoWindow.show()
+      videoWindow.focus()
+      return { ok: true }
+    }
     const frameless = chrome.customTitlebar
+    const size = STANDALONE_SIZE[kind]
     const w = new BrowserWindow({
-      width: kind === 'gallery' ? 1100 : 980,
-      height: kind === 'gallery' ? 760 : 720,
-      minWidth: 520,
-      minHeight: 380,
+      width: size.w,
+      height: size.h,
+      minWidth: size.minW,
+      minHeight: size.minH,
       title: remoteName(file),
       frame: !frameless,
       hasShadow: false,
       backgroundColor: '#16181d',
-      icon: windowIcon(),
+      icon: standaloneIcon(kind),
       autoHideMenuBar: true,
       show: false,
       webPreferences: {
@@ -1190,18 +1351,63 @@ function openStandalone(kind: 'gallery' | 'editor', file: string): { ok: true } 
       }
     })
     childWindows.add(w)
-    w.on('closed', () => childWindows.delete(w))
+    // `w.id` is not readable once the window is destroyed, so keep it for the cleanup below
+    const winId = w.id
+    w.on('close', (e) => {
+      if (!closeGuards.has(winId) || forcedClose.has(winId)) return
+      e.preventDefault()
+      w.webContents.send('window:close-request')
+    })
+    w.on('closed', () => {
+      childWindows.delete(w)
+      closeGuards.delete(winId)
+      forcedClose.delete(winId)
+      if (musicWindow === w) musicWindow = null
+      if (videoWindow === w) videoWindow = null
+      // Closing a player window must stop playback that lives in the main window (the music
+      // element, or a preview video of the same file), rather than leaving it running there.
+      if (kind === 'music' || kind === 'video') {
+        if (win && !win.isDestroyed()) win.webContents.send('player:window-closed', kind)
+      }
+    })
+    if (kind === 'video') videoWindow = w
+    if (kind === 'music') {
+      musicWindow = w
+      // the renderer subscribes after this event, so preload keeps the last state as well
+      w.webContents.once('did-finish-load', () => {
+        if (lastMusicState !== null && !w.isDestroyed()) {
+          w.webContents.send('music:state', lastMusicState)
+        }
+      })
+    }
     w.on('maximize', () => w.webContents.send('window:maximized', true))
     w.on('unmaximize', () => w.webContents.send('window:maximized', false))
+    w.on('enter-full-screen', () => w.webContents.send('window:fullscreen-state', true))
+    w.on('leave-full-screen', () => w.webContents.send('window:fullscreen-state', false))
     w.once('ready-to-show', () => w.show())
-    const query = { [kind === 'gallery' ? 'gallery' : 'editor']: '1', path: file }
+    const query: Record<string, string> =
+      kind === 'music'
+        ? { music: '1', path: file }
+        : kind === 'video'
+          ? { video: '1', path: file }
+          : kind === 'pdf'
+            ? { pdf: '1', path: file }
+            : kind === 'office'
+              ? { office: '1', path: file }
+              : kind === 'code'
+                ? { code: '1', path: file }
+                : kind === 'epub'
+                  ? { epub: '1', path: file }
+                  : { [kind === 'gallery' ? 'gallery' : 'editor']: '1', path: file }
     const devUrl = process.env['ELECTRON_RENDERER_URL']
     if (devUrl) {
       const url = new URL(devUrl)
       for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v)
       void w.loadURL(url.toString())
     } else {
-      void w.loadFile(path.join(__dirname, '../renderer/index.html'), { query })
+      const url = new URL('mfm-app://app/index.html')
+      for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v)
+      void w.loadURL(url.toString())
     }
     return { ok: true }
   } catch (e) {
@@ -1239,6 +1445,7 @@ async function serveThumb(req: Request): Promise<Response> {
     const res = await net.fetch(pathToFileURL(file).toString())
     const headers = new Headers(res.headers)
     headers.set('Cache-Control', cacheControl)
+    headers.set('Cross-Origin-Resource-Policy', 'cross-origin')
     return new Response(res.body, { status: res.status, headers })
   }
 
@@ -1252,11 +1459,44 @@ async function serveThumb(req: Request): Promise<Response> {
   headers.set('Content-Type', mime)
   headers.set('Content-Length', String(st.size))
   headers.set('Cache-Control', cacheControl)
+  headers.set('Cross-Origin-Resource-Policy', 'cross-origin')
   return new Response(res.body, { status: res.status, headers })
 }
 
 app.whenReady().then(async () => {
+  if (process.env['ELECTRON_RENDERER_URL']) {
+    session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+      if (details.url.startsWith('http://localhost:') || details.url.startsWith('http://127.0.0.1:')) {
+        callback({
+          responseHeaders: {
+            ...details.responseHeaders,
+            'Cross-Origin-Opener-Policy': ['same-origin'],
+            'Cross-Origin-Embedder-Policy': ['require-corp']
+          }
+        })
+      } else {
+        callback({ responseHeaders: details.responseHeaders })
+      }
+    })
+  }
   void initPlayer()
+  // the office font picker sees fonts the person imported through the app as well as the system's
+  setUserFontDir(path.join(app.getPath('userData'), 'fonts'))
+  // A FileManager1 service file left by another build — a checkout that has since moved, or a path
+  // inside app.asar — would send every «open containing folder» nowhere useful, so it is converged
+  // on start whenever this app is what the desktop opens folders with.
+  void (async () => {
+    if (process.platform !== 'linux') return
+    if (!(await isDefaultFileManager().catch(() => false))) return
+    const bridge = await fileManager1Bridge(
+      app.getAppPath(),
+      app.isPackaged,
+      process.resourcesPath ?? ''
+    ).catch(() => null)
+    if (!bridge) return
+    await installFileManager1Service(bridge).catch(() => false)
+    await startFileManager1Bridge(bridge)
+  })()
   // Remote files are materialized here before the renderer sees a path; the version in the URL
   // keeps a changed remote file from being served from an old cache entry.
   remoteCache = createRemoteCache({
@@ -1281,6 +1521,8 @@ app.whenReady().then(async () => {
   })
 
   protocol.handle('thumb', serveThumb)
+  protocol.handle('mfm-zeta', handleZetaProtocol)
+  protocol.handle('mfm-app', (req) => handleAppProtocol(req, path.join(__dirname, '../renderer')))
 
   ipcMain.handle('thumbs:clear', () => clearThumbs())
 
@@ -1395,6 +1637,15 @@ app.whenReady().then(async () => {
   const engine = createEngine((job) => {
     if (win && !win.isDestroyed()) win.webContents.send('job:update', job)
   }, remoteFs)
+  /**
+   * Every delete — UI and MCP — goes through the job queue, so it gets a percentage, a per-file
+   * log and the same pause/cancel controls as a transfer. Remote stores have no recycle bin.
+   */
+  const removePaths = (paths: string[], permanent: boolean) =>
+    engine.remove(paths, {
+      permanent,
+      trash: (p) => shell.trashItem(p)
+    }).result
 
   ipcMain.handle('fs:list', async (_e, dir: string, showHidden: boolean, dims = false) => {
     const l = await listAny(dir, !!showHidden, dims)
@@ -1418,9 +1669,19 @@ app.whenReady().then(async () => {
     }
   })
   /** Everything the properties dialog shows, in one stat round-trip. */
-  /** Drag debugging: MFM_DRAG_DEBUG=1 keeps one session's drag lifecycle in userData. */
+  /**
+   * Drag/shortcut debugging: `MFM_DRAG_DEBUG=1` for a console session, or an empty
+   * `drag-debug.on` marker in userData — the marker survives a Start-menu launch, where no
+   * environment can be injected.
+   */
   ipcMain.handle('debug:log', (_e, msg: string) => {
-    if (process.env.MFM_DRAG_DEBUG !== '1') return false
+    if (process.env.MFM_DRAG_DEBUG !== '1') {
+      try {
+        if (!existsSync(path.join(app.getPath('userData'), 'drag-debug.on'))) return false
+      } catch {
+        return false
+      }
+    }
     const file = path.join(app.getPath('userData'), 'drag-debug.log')
     try {
       if (!debugLogStarted) {
@@ -1508,7 +1769,7 @@ app.whenReady().then(async () => {
     isRemotePath(p) || path.isAbsolute(p) ? sizeAny(p) : { bytes: 0, files: 0, capped: true }
   )
   ipcMain.handle('fs:remove', (_e, a: { paths: string[]; permanent: boolean }) =>
-    removeAnyPaths(
+    removePaths(
       (Array.isArray(a?.paths) ? a.paths : []).filter(
         (p) => typeof p === 'string' && (isRemotePath(p) || path.isAbsolute(p))
       ),
@@ -1521,24 +1782,151 @@ app.whenReady().then(async () => {
   ipcMain.handle('fs:dupes', (_e, dir: string) =>
     path.isAbsolute(dir) ? findDupes(dir) : { entries: [], capped: false }
   )
+  /** The archive engine is opt-in; the UI gate and these guards read the same preference. */
+  const archiveFeatureOn = (): boolean => {
+    const state = readStore<{ prefs?: { archiveEnabled?: boolean } }>('state')
+    return state?.prefs?.archiveEnabled === true
+  }
+  const ARCHIVE_OFF = 'موتور آرشیو خاموش است؛ از تنظیمات فعالش کن'
+  const archiveOps = new Map<string, AbortController>()
+  const archiveOp = (id: string): { opId: string; controller: AbortController } => {
+    const opId = typeof id === 'string' ? id.slice(0, 80) : ''
+    const controller = new AbortController()
+    if (opId) archiveOps.set(opId, controller)
+    return { opId, controller }
+  }
+  const archiveProgress =
+    (sender: Electron.WebContents, opId: string) =>
+    (p: { phase: 'compress' | 'extract'; done: number; total: number; bytes: number; totalBytes: number; name?: string }) => {
+      if (sender.isDestroyed()) return
+      try {
+        sender.send('archive:progress', { opId, ...p })
+      } catch {
+        // the window went away mid-operation; the archive itself is still finished
+      }
+    }
+
   ipcMain.handle('fs:archive', (_e, p: string) =>
-    path.isAbsolute(p) ? listArchive(p) : { entries: [], capped: false }
+    !archiveFeatureOn()
+      ? { entries: [], capped: false, error: ARCHIVE_OFF }
+      : path.isAbsolute(p)
+        ? listArchive(p)
+        : { entries: [], capped: false, error: 'مسیر نامعتبر است' }
+  )
+  ipcMain.handle('fs:archiveExtractOne', (_e, a: { archive?: string; name?: string; password?: string }) =>
+    !archiveFeatureOn()
+      ? { error: ARCHIVE_OFF }
+      : !path.isAbsolute(a?.archive ?? '') || typeof a?.name !== 'string' || !a.name
+        ? { error: 'مسیر نامعتبر است' }
+        : extractMemberForView(
+            a!.archive!,
+            a.name,
+            path.join(app.getPath('temp'), 'max-file-manager-view'),
+            typeof a?.password === 'string' ? a.password.slice(0, 1024) : undefined
+          )
   )
   ipcMain.handle(
     'fs:archiveCreate',
-    (_e, a: { dir: string; name: string; sources: string[]; level?: number }) =>
-      createZip(
-        a?.dir ?? '',
-        String(a?.name ?? 'archive'),
-        a?.sources ?? [],
-        Math.min(9, Math.max(0, Number(a?.level ?? 6))) as ZipLevel
-      )
+    async (
+      e,
+      a: {
+        dir?: string
+        name?: string
+        sources?: string[]
+        format?: string
+        level?: number
+        method?: string
+        password?: string
+        encryption?: string
+        comment?: string
+        opId?: string
+      }
+    ) => {
+      if (!archiveFeatureOn()) return { error: ARCHIVE_OFF }
+      if (!path.isAbsolute(a?.dir ?? '')) return { error: 'مقصد نامعتبر است' }
+      const sources = Array.isArray(a?.sources)
+        ? a.sources.filter((p): p is string => typeof p === 'string' && path.isAbsolute(p))
+        : []
+      if (!sources.length) return { error: 'مسیر نامعتبر' }
+      const { opId, controller } = archiveOp(String(a?.opId ?? ''))
+      try {
+        return await createArchive({
+          dir: a!.dir!,
+          name: String(a?.name ?? 'archive'),
+          sources,
+          format: isArchiveFormat(a?.format) ? a!.format! : 'zip',
+          level: Math.min(9, Math.max(0, Number(a?.level ?? 6))),
+          method:
+            a?.method === 'store' || a?.method === 'deflate' || a?.method === 'auto'
+              ? a.method
+              : 'auto',
+          password: typeof a?.password === 'string' ? a.password.slice(0, 1024) : undefined,
+          encryption: isArchiveEncryption(a?.encryption) ? a!.encryption! : 'aes256',
+          comment: typeof a?.comment === 'string' ? a.comment.slice(0, 65535) : undefined,
+          signal: controller.signal,
+          onProgress: archiveProgress(e.sender, opId)
+        })
+      } finally {
+        if (opId) archiveOps.delete(opId)
+      }
+    }
   )
-  ipcMain.handle('fs:extract', (_e, a: { archive: string; names: string[]; dest: string }) =>
-    path.isAbsolute(a.archive) && path.isAbsolute(a.dest)
-      ? extract(a.archive, a.names ?? [], a.dest)
-      : { done: 0, errors: ['مسیر نامعتبر'] }
+  ipcMain.handle(
+    'fs:extract',
+    async (
+      e,
+      a: {
+        archive?: string
+        names?: string[]
+        dest?: string
+        password?: string
+        conflict?: string
+        subfolder?: boolean
+        smart?: boolean
+        symlinks?: boolean
+        opId?: string
+      }
+    ) => {
+      if (!archiveFeatureOn()) return { done: 0, skipped: 0, bytes: 0, errors: [ARCHIVE_OFF] }
+      if (!path.isAbsolute(a?.archive ?? '') || !path.isAbsolute(a?.dest ?? '')) {
+        return { done: 0, skipped: 0, bytes: 0, errors: ['مسیر نامعتبر است'] }
+      }
+      const { opId, controller } = archiveOp(String(a?.opId ?? ''))
+      try {
+        return await extract({
+          archive: a!.archive!,
+          dest: a!.dest!,
+          names: Array.isArray(a?.names) ? a.names.filter((n): n is string => typeof n === 'string') : [],
+          password: typeof a?.password === 'string' ? a.password.slice(0, 1024) : undefined,
+          conflict: conflictOf({ conflict: a?.conflict as ConflictPolicy | undefined }),
+          subfolder: a?.subfolder === true,
+          smart: a?.smart === true,
+          symlinks: a?.symlinks === true,
+          signal: controller.signal,
+          onProgress: archiveProgress(e.sender, opId)
+        })
+      } finally {
+        if (opId) archiveOps.delete(opId)
+      }
+    }
   )
+  ipcMain.handle('fs:archiveVerify', (_e, a: { archive?: string; password?: string; names?: string[] }) =>
+    !archiveFeatureOn()
+      ? { ok: false, checked: 0, errors: [ARCHIVE_OFF] }
+      : path.isAbsolute(a?.archive ?? '')
+      ? verifyArchive(a!.archive!, {
+          password: typeof a?.password === 'string' ? a.password.slice(0, 1024) : undefined,
+          names: Array.isArray(a?.names) ? a.names.filter((n): n is string => typeof n === 'string') : []
+        })
+      : { ok: false, checked: 0, errors: ['مسیر نامعتبر است'] }
+  )
+  ipcMain.handle('fs:archiveCancel', (_e, opId: string) => {
+    const c = archiveOps.get(String(opId ?? ''))
+    if (!c) return false
+    c.abort()
+    archiveOps.delete(String(opId))
+    return true
+  })
   ipcMain.handle('meta:set', (_e, a: { dir: string; meta: FolderMeta }) =>
     path.isAbsolute(a.dir) ? setMeta(a.dir, a.meta ?? {}) : null
   )
@@ -1565,6 +1953,28 @@ app.whenReady().then(async () => {
     auto: autoTerminal(),
     options: listTerminals()
   }))
+  // ── user fonts: copies live in userData, never in the folder being browsed ─────────────────
+  const fontsDir = () => path.join(app.getPath('userData'), 'fonts')
+  ipcMain.handle('fonts:list', () => listUserFonts(fontsDir()))
+  ipcMain.handle('fonts:read', (_e, id: string) => readUserFont(fontsDir(), id))
+  ipcMain.handle('fonts:remove', (_e, id: string) => removeUserFont(fontsDir(), id))
+  ipcMain.handle('fonts:import', async () => {
+    const opts = {
+      title: 'Import fonts',
+      filters: [{ name: 'Fonts', extensions: ['ttf', 'otf', 'woff', 'woff2'] }],
+      properties: ['openFile' as const, 'multiSelections' as const]
+    }
+    const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
+    if (r.canceled) return []
+    const added = []
+    for (const file of r.filePaths) {
+      const f = await importUserFont(fontsDir(), file)
+      if (!('error' in f)) added.push(f)
+    }
+    // a freshly imported face must be visible to the office font picker without a restart
+    if (added.length) clearFontCatalog()
+    return added
+  })
   ipcMain.handle('app:reveal', async (_e, p: string) => {
     if (!isRemotePath(p)) return revealFile(p ?? '')
     try {
@@ -1582,11 +1992,29 @@ app.whenReady().then(async () => {
       return { error: e instanceof Error ? e.message : String(e) }
     }
   })
+  // The music window mirrors state and sends commands; playback keeps living in the main window.
+  ipcMain.on('music:state', (e, state) => {
+    lastMusicState = state
+    for (const w of BrowserWindow.getAllWindows()) {
+      if (!w.isDestroyed() && w.webContents.id !== e.sender.id) {
+        w.webContents.send('music:state', state)
+      }
+    }
+  })
+  ipcMain.on('music:cmd', (_e, cmd) => {
+    if (win && !win.isDestroyed()) win.webContents.send('music:cmd', cmd)
+  })
   ipcMain.on('app:dragOut', (e, files: string[]) => {
+    const list = files ?? []
+    if (!list.some((p) => isRemotePath(p))) {
+      const r = startFileDrag(e.sender, list)
+      if ('error' in r) console.error('drag out:', r.error)
+      return
+    }
     void (async () => {
       // a native drag needs real local files: remote rows are materialized first
       const local: string[] = []
-      for (const p of files ?? []) {
+      for (const p of list) {
         if (!isRemotePath(p)) {
           local.push(p)
           continue
@@ -1597,7 +2025,7 @@ app.whenReady().then(async () => {
           console.error('drag out:', err instanceof Error ? err.message : String(err))
         }
       }
-      const r = await startFileDrag(e.sender, local)
+      const r = startFileDrag(e.sender, local)
       // a drag that cannot start must not fail silently: the user sees the row do nothing
       if ('error' in r) console.error('drag out:', r.error)
     })()
@@ -1783,7 +2211,9 @@ app.whenReady().then(async () => {
       case 'read_text':
         return readTextAny(needPath(args.path))
       case 'archive_list':
-        return listArchive(needAbs(args.path))
+        return archiveFeatureOn()
+          ? listArchive(needAbs(args.path))
+          : { entries: [], capped: false, error: ARCHIVE_OFF }
       case 'diff':
         return diffFiles(needAbs(args.a), needAbs(args.b))
       case 'tags': {
@@ -1870,6 +2300,8 @@ app.whenReady().then(async () => {
       }
       case 'jobs_list':
         return engine.list()
+      case 'job_files':
+        return engine.files(String(args.id ?? ''))
       case 'undo_depth':
         return engine.undoDepth()
       case 'state':
@@ -1923,20 +2355,32 @@ app.whenReady().then(async () => {
         const files = anyList(args.sources ?? args.paths)
         if (!files.length) throw new Error('paths are required')
         const opts: JobOpts = {
-          skipExisting: !!args.skipExisting,
-          newerOnly: !!args.newerOnly,
+          conflict: conflictOf({
+            conflict: args.conflict as ConflictPolicy | undefined,
+            skipExisting: !!args.skipExisting,
+            newerOnly: !!args.newerOnly
+          }),
           limitBps: Number(args.limitBps ?? 0) || 0
         }
         return engine.start(tool === 'copy' ? 'copy' : 'move', files, dest, opts)
       }
       case 'trash':
-        return removeAnyPaths(anyList(args.paths), false)
+        return removePaths(anyList(args.paths), false)
       case 'delete': {
         if (args.confirm !== true) throw new Error('permanent delete needs confirm:true')
-        return removeAnyPaths(anyList(args.paths), true)
+        return removePaths(anyList(args.paths), true)
       }
       case 'symlink':
         return createSymlink(needAbs(args.target), needAbs(args.link))
+      case 'shortcut': {
+        const targets = anyList(args.paths ?? args.targets)
+        if (!targets.length) throw new Error('paths are required')
+        if (targets.some(isRemotePath)) throw new Error('shortcuts are local only')
+        return createShortcuts(targets, args.where === 'desktop' ? 'desktop' : 'here', {
+          desktopDir: app.getPath('desktop'),
+          writeLink: (link, details) => Promise.resolve(shell.writeShortcutLink(link, 'create', details))
+        })
+      }
       case 'chmod': {
         const mode = Number(args.mode)
         if (!Number.isInteger(mode) || mode < 0 || mode > 0o7777) throw new Error('mode must be 0..0o7777')
@@ -1944,11 +2388,36 @@ app.whenReady().then(async () => {
         return { ok: true }
       }
       case 'extract':
-        return extract(needAbs(args.archive), Array.isArray(args.names) ? args.names : [], needAbs(args.dest))
-      case 'create_zip': {
-        const level = Math.min(9, Math.max(0, Number(args.level ?? 6))) as ZipLevel
-        return createZip(needAbs(args.dir), String(args.name ?? 'archive'), absList(args.sources), level)
-      }
+        if (!archiveFeatureOn()) return { done: 0, skipped: 0, bytes: 0, errors: [ARCHIVE_OFF] }
+        return extract({
+          archive: needAbs(args.archive),
+          dest: needAbs(args.dest),
+          names: Array.isArray(args.names) ? args.names.filter((n): n is string => typeof n === 'string') : [],
+          password: typeof args.password === 'string' ? args.password : undefined,
+          conflict: conflictOf({ conflict: args.conflict as ConflictPolicy | undefined }),
+          subfolder: args.subfolder === true,
+          smart: args.smart === true,
+          symlinks: args.symlinks === true
+        })
+      case 'archive_verify':
+        if (!archiveFeatureOn()) return { ok: false, checked: 0, errors: [ARCHIVE_OFF] }
+        return verifyArchive(needAbs(args.archive), {
+          password: typeof args.password === 'string' ? args.password : undefined,
+          names: Array.isArray(args.names) ? args.names.filter((n): n is string => typeof n === 'string') : []
+        })
+      case 'create_zip':
+        if (!archiveFeatureOn()) return { error: ARCHIVE_OFF }
+        return createArchive({
+          dir: needAbs(args.dir),
+          name: String(args.name ?? 'archive'),
+          sources: absList(args.sources),
+          format: isArchiveFormat(args.format) ? args.format : 'zip',
+          level: Math.min(9, Math.max(0, Number(args.level ?? 6))),
+          method: args.method === 'store' || args.method === 'deflate' ? args.method : 'auto',
+          password: typeof args.password === 'string' ? args.password : undefined,
+          encryption: isArchiveEncryption(args.encryption) ? args.encryption : 'aes256',
+          comment: typeof args.comment === 'string' ? args.comment : undefined
+        })
       case 'tags_write': {
         const list = Array.isArray(args.paths)
           ? absList(args.paths)
@@ -2059,6 +2528,16 @@ app.whenReady().then(async () => {
         const prefs = { ...(st.prefs ?? {}), ...patch }
         writeStore('state', { ...st, prefs })
         return ui({ prefs })
+      }
+      case 'fonts_list': {
+        const st = (await readState()) ?? {}
+        const prefs = (st.prefs ?? {}) as Record<string, unknown>
+        return {
+          // bundled families are renderer assets; the metadata is shared with the settings page
+          bundled: BUNDLED_FONTS,
+          imported: await listUserFonts(path.join(app.getPath('userData'), 'fonts')),
+          current: typeof prefs.fontFamily === 'string' ? prefs.fontFamily : ''
+        }
       }
       case 'open':
         return openWithDefault(await localForMcp(needPath(args.path)))
@@ -2219,7 +2698,7 @@ app.whenReady().then(async () => {
         else if (action === 'show') {
           win.show()
           win.focus()
-        } else if (action === 'fullscreen') win.setFullScreen(args.on !== false)
+        } else if (action === 'fullscreen') applyFullscreen(win, args.on !== false)
         else if (action === 'chrome') return chrome
         else throw new Error('action must be minimize, maximize, close, show, fullscreen or chrome')
         return { ok: true, maximized: win.isMaximized(), fullscreen: win.isFullScreen() }
@@ -2246,6 +2725,18 @@ app.whenReady().then(async () => {
         if (args.action !== 'list') return ui()
         const st = (await readState()) ?? {}
         return { marks: Array.isArray(st.marks) ? st.marks : [] }
+      }
+      case 'open_code': {
+        const p = String(args.path ?? '')
+        if (!isRemotePath(p) && !path.isAbsolute(p)) throw new Error('bad_path')
+        return openStandalone('code', p)
+      }
+      case 'open_epub': {
+        const p = String(args.path ?? '')
+        if (!path.isAbsolute(p) || path.extname(p).toLowerCase() !== '.epub') {
+          throw new Error('bad_path')
+        }
+        return openStandalone('epub', p)
       }
       case 'command':
       case 'goto':
@@ -2341,6 +2832,27 @@ app.whenReady().then(async () => {
     writeId3(a?.path ?? '', a?.fields ?? {})
   )
   ipcMain.handle('meta:audioRead', (_e, paths: string[]) => readAudioTags(Array.isArray(paths) ? paths : []))
+  // Track lengths for the standalone playlist: ffprobe once per path+mtime, errors simply omitted.
+  ipcMain.handle('audio:durations', async (_e, paths: string[]) => {
+    const out: Record<string, number> = {}
+    const list = Array.isArray(paths) ? paths.slice(0, 200) : []
+    for (const p of list) {
+      if (typeof p !== 'string' || !path.isAbsolute(p) || isRemotePath(p)) continue
+      const st = await fs.stat(p).catch(() => null)
+      if (!st || !st.isFile()) continue
+      const hit = durationCache.get(p)
+      if (hit && hit.mtime === st.mtimeMs) {
+        out[p] = hit.dur
+        continue
+      }
+      const probe = await probeMedia(p).catch(() => null)
+      const dur = Number(probe?.duration ?? 0)
+      if (!Number.isFinite(dur) || dur <= 0) continue
+      durationCache.set(p, { mtime: st.mtimeMs, dur })
+      out[p] = dur
+    }
+    return out
+  })
   ipcMain.handle('meta:audioWrite', (_e, a: AudioWriteRequest) =>
     writeAudioTags(a && Array.isArray(a.items) ? a : { items: [], cover: 'keep' })
   )
@@ -2546,6 +3058,14 @@ app.whenReady().then(async () => {
     isRemotePath(p) ? { error: 'saving a frame of a remote video is not supported' } : path.isAbsolute(p) ? saveVideoFrame(p, Number(at)) : { error: 'invalid path' }
   )
   ipcMain.handle('player:capabilities', () => ffmpegCapabilities())
+  ipcMain.handle('player:subtitle', async (_e, p: string, stream: number) => {
+    try {
+      const local = isRemotePath(p) ? await localCopyOf(p, await remoteVersionOf(p)) : p
+      return await readPlayerSubtitle(local, Number(stream))
+    } catch (e2) {
+      return { error: e2 instanceof Error ? e2.message : String(e2) }
+    }
+  })
   ipcMain.handle('fs:hash', (_e, paths: string[], algo: string) => hashAny(paths, algo))
   ipcMain.handle('meta:get', (_e, dir: string) => (path.isAbsolute(dir) ? readMeta(dir) : null))
   ipcMain.handle('meta:setFormat', (_e, a: { dir: string; format: FolderFormat }) =>
@@ -2585,10 +3105,157 @@ app.whenReady().then(async () => {
     engine.createFile(dir, name, content)
   )
   ipcMain.handle('app:launchPath', () => firstPath)
+  /**
+   * The optional PDF editor reads the file as bytes (the viewer never fetches a URL) and writes
+   * the annotated PDF back over it. One backup of the untouched file is kept beside it.
+   */
+  ipcMain.handle('pdf:read', async (_e, p: string) => {
+    if (typeof p !== 'string' || !path.isAbsolute(p)) return { error: 'مسیر نامعتبر' }
+    try {
+      const st = await fs.stat(p)
+      if (!st.isFile()) return { error: 'فایل نیست' }
+      if (st.size > 512 * 1024 * 1024) return { error: 'فایل بزرگ‌تر از ۵۱۲ مگابایت است' }
+      return { bytes: new Uint8Array(await fs.readFile(p)) }
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : String(e) }
+    }
+  })
+  /**
+   * The optional EPUB reader gets the book as bytes, like the PDF window: foliate-js renders it
+   * from a Blob and never fetches anything. Only a real zip with an `.epub` name is handed over.
+   */
+  ipcMain.handle('epub:read', async (_e, p: string) => {
+    if (typeof p !== 'string' || !path.isAbsolute(p)) return { error: 'مسیر نامعتبر' }
+    if (path.extname(p).toLowerCase() !== '.epub') return { error: 'قالب پشتیبانی نمی‌شود' }
+    try {
+      const st = await fs.stat(p)
+      if (!st.isFile()) return { error: 'فایل نیست' }
+      if (st.size > 512 * 1024 * 1024) return { error: 'فایل بزرگ‌تر از ۵۱۲ مگابایت است' }
+      const bytes = await fs.readFile(p)
+      if (bytes.subarray(0, 4).toString('latin1') !== 'PK\x03\x04') {
+        return { error: 'دادهٔ EPUB نامعتبر' }
+      }
+      return { bytes: new Uint8Array(bytes) }
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : String(e) }
+    }
+  })
+  ipcMain.handle('pdf:save', async (_e, p: string, bytes: Uint8Array) => {    if (typeof p !== 'string' || !path.isAbsolute(p)) return { error: 'مسیر نامعتبر' }
+    if (!(bytes instanceof Uint8Array) || bytes.byteLength < 5) return { error: 'دادهٔ PDF نامعتبر' }
+    // the bytes come from the renderer: only ever write something that really is a PDF
+    const head = Buffer.from(bytes.subarray(0, 5)).toString('latin1')
+    if (head !== '%PDF-') return { error: 'دادهٔ PDF نامعتبر' }
+    try {
+      const backup = `${p}.mfm-backup`
+      if (!existsSync(backup)) await fs.copyFile(p, backup).catch(() => undefined)
+      const tmp = path.join(path.dirname(p), `.${path.basename(p)}.mfm-${process.pid}.tmp`)
+      await fs.writeFile(tmp, bytes)
+      await fs.rename(tmp, p)
+      return { ok: true }
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : String(e) }
+    }
+  })
+  /**
+   * The optional DOCX/PPTX/XLSX viewer/editor reads the package as bytes (its engine never
+   * receives a URL) and writes the edited package back over the same file, keeping one backup.
+   */
+  ipcMain.handle('office:read', async (_e, p: string) => {
+    if (typeof p !== 'string' || !path.isAbsolute(p)) return { error: 'مسیر نامعتبر' }
+    if (!OFFICE_EXT.has(path.extname(p).slice(1).toLowerCase())) return { error: 'قالب پشتیبانی نمی‌شود' }
+    try {
+      const st = await fs.stat(p)
+      if (!st.isFile()) return { error: 'فایل نیست' }
+      if (st.size > 512 * 1024 * 1024) return { error: 'فایل بزرگ‌تر از ۵۱۲ مگابایت است' }
+      return { bytes: new Uint8Array(await fs.readFile(p)) }
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : String(e) }
+    }
+  })
+  ipcMain.handle('office:save', async (_e, p: string, bytes: Uint8Array) => {
+    if (typeof p !== 'string' || !path.isAbsolute(p)) return { error: 'مسیر نامعتبر' }
+    const ext = path.extname(p).slice(1).toLowerCase()
+    if (!OFFICE_EXT.has(ext)) return { error: 'قالب پشتیبانی نمی‌شود' }
+    const isCsv = ext === 'csv' || ext === 'tsv'
+    if (!(bytes instanceof Uint8Array) || (!isCsv && bytes.byteLength < 4)) {
+      return { error: 'دادهٔ سند نامعتبر' }
+    }
+    // every OOXML/ODF package is a zip: refuse anything else coming back from the renderer
+    if (!isCsv && Buffer.from(bytes.subarray(0, 4)).toString('latin1') !== 'PK\x03\x04') {
+      return { error: 'دادهٔ سند نامعتبر' }
+    }
+    try {
+      const backup = `${p}.mfm-backup`
+      if (!existsSync(backup)) await fs.copyFile(p, backup).catch(() => undefined)
+      const tmp = path.join(path.dirname(p), `.${path.basename(p)}.mfm-${process.pid}.tmp`)
+      await fs.writeFile(tmp, bytes)
+      await fs.rename(tmp, p)
+      return { ok: true }
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : String(e) }
+    }
+  })
+  ipcMain.handle('zeta:status', () => zetaStatus())
+  ipcMain.handle('zeta:install', () => installZetaOffice())
+  /**
+   * The office engines only shape with bytes a resolver gives them. These two answer with the
+   * machine's own fonts: a family list for the picker and one selected face at a time. The
+   * renderer never names a file; the catalog picks it from the system's own font database.
+   */
+  ipcMain.handle('office:fontFamilies', () => systemFontFamilies())
+  ipcMain.handle('office:fontFace', async (_e, a: { family?: string; weight?: number; style?: string }) => {
+    const family = typeof a?.family === 'string' ? a.family.trim() : ''
+    const weight = Number(a?.weight)
+    if (!family || !Number.isInteger(weight) || weight < 1 || weight > 1000) {
+      return { error: 'درخواست فونت نامعتبر' }
+    }
+    try {
+      const face = await loadSystemFont(family, weight, a?.style === 'italic' ? 'italic' : 'normal')
+      return face ?? { error: 'این فونت روی سیستم نصب نیست' }
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : String(e) }
+    }
+  })
+  /**
+   * The office engines read their bundled fonts and HarfBuzz bytecode through `fetch()`, which
+   * Chromium refuses for `file://` (the packaged renderer runs from disk). Serve only the built
+   * renderer's own font/wasm assets, so no user file ever becomes reachable from the renderer.
+   */
+  ipcMain.handle('asset:read', async (_e, p: string) => {
+    if (typeof p !== 'string' || !path.isAbsolute(p)) return { error: 'مسیر نامعتبر' }
+    if (!ASSET_EXT.has(path.extname(p).slice(1).toLowerCase())) return { error: 'دارایی نامعتبر' }
+    const root = path.join(__dirname, '../renderer')
+    const rel = path.relative(root, p)
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return { error: 'مسیر نامعتبر' }
+    try {
+      return { bytes: new Uint8Array(await fs.readFile(p)) }
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : String(e) }
+    }
+  })
   ipcMain.handle('app:openViewer', (_e, a: { kind?: string; path?: string }) => {
     const p = a?.path ?? ''
-    if (!isRemotePath(p) && !path.isAbsolute(p)) return { error: 'bad_path' }
-    return openStandalone(a?.kind === 'editor' ? 'editor' : 'gallery', p)
+    const kind =
+      a?.kind === 'editor'
+        ? 'editor'
+        : a?.kind === 'music'
+          ? 'music'
+          : a?.kind === 'video'
+            ? 'video'
+            : a?.kind === 'pdf'
+              ? 'pdf'
+              : a?.kind === 'office'
+                ? 'office'
+                : a?.kind === 'code'
+                  ? 'code'
+                  : a?.kind === 'epub'
+                    ? 'epub'
+                    : 'gallery'
+    // the music window is also a view of the playlist, so an empty path is legitimate there
+    if (!isRemotePath(p) && !path.isAbsolute(p) && !(kind === 'music' && p === '')) {
+      return { error: 'bad_path' }
+    }
+    return openStandalone(kind, p)
   })
   ipcMain.handle('fs:symlink', (_e, target: string, linkPath: string) => {
     if (isRemotePath(target) || isRemotePath(linkPath)) {
@@ -2597,6 +3264,22 @@ app.whenReady().then(async () => {
     return typeof target === 'string' && typeof linkPath === 'string'
       ? createSymlink(target, linkPath)
       : { ok: false, error: 'invalid paths' }
+  })
+  /**
+   * One shortcut for the whole app (menu, MCP): a `.lnk` on Windows, a symlink everywhere else.
+   * The desktop path comes from Electron so a redirected/OneDrive desktop is honoured.
+   */
+  ipcMain.handle('fs:shortcut', (_e, a: { targets?: string[]; where?: string }) => {
+    const targets = (Array.isArray(a?.targets) ? a.targets : []).filter(
+      (p): p is string => typeof p === 'string' && p !== ''
+    )
+    if (targets.some(isRemotePath)) {
+      return { done: 0, created: [], errors: ['shortcuts are local only'] }
+    }
+    return createShortcuts(targets, a?.where === 'desktop' ? 'desktop' : 'here', {
+      desktopDir: app.getPath('desktop'),
+      writeLink: (link, details) => Promise.resolve(shell.writeShortcutLink(link, 'create', details))
+    })
   })
   ipcMain.handle('fs:renameMany', (_e, pairs: { from: string; to: string }[]) =>
     engine.renameMany(pairs ?? [])
@@ -2610,6 +3293,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('job:resume', (_e, id: string) => engine.resume(id))
   ipcMain.handle('job:cancel', (_e, id: string) => engine.cancel(id))
   ipcMain.handle('job:list', () => engine.list())
+  ipcMain.handle('job:files', (_e, id: string) => (typeof id === 'string' ? engine.files(id) : null))
   ipcMain.handle('job:clear', () => engine.clear())
   ipcMain.handle('undo:run', () => engine.undo())
   ipcMain.handle('undo:depth', () => engine.undoDepth())
@@ -2627,6 +3311,26 @@ app.whenReady().then(async () => {
     } catch (e) {
       return { error: e instanceof Error ? e.message : String(e) }
     }
+  })
+
+  /** A file the user marked executable: run it as itself, even when it is neither a script nor an AppImage. */
+  ipcMain.handle('shell:run', async (_e, p: string) => {
+    if (typeof p !== 'string' || !path.isAbsolute(p)) return { error: 'bad_path' }
+    const st = await fs.stat(p).catch(() => null)
+    if (!st?.isFile() || (st.mode & 0o111) === 0) return { error: 'not_executable' }
+    return runFile(p)
+  })
+
+  /** Windows: the folder a `.lnk` points into, so the pane can navigate there instead of the desktop. */
+  ipcMain.handle('apps:shortcutTarget', (_e, p: string) => {
+    if (typeof p !== 'string' || !path.isAbsolute(p)) return ''
+    return shortcutTarget(p)
+  })
+
+  /** Windows: an elevated start — UAC decides, and a refusal comes back as an error. */
+  ipcMain.handle('apps:runAdmin', (_e, p: string) => {
+    if (typeof p !== 'string' || !path.isAbsolute(p)) return { error: 'bad_path' }
+    return runFileAsAdmin(p)
   })
 
   /** Save an image from the renderer's clipboard as a normal file in the target folder. */
@@ -2651,6 +3355,15 @@ app.whenReady().then(async () => {
   ipcMain.handle('clipboard:releaseFiles', () => {
     releaseFileClipboard()
     return true
+  })
+  /**
+   * Files another application put on the clipboard, so Ctrl+V works after a copy in Explorer,
+   * Finder or Dolphin. The per-platform flavours are read in `fileclip.ts`.
+   */
+  ipcMain.handle('clipboard:readFiles', async () => {
+    const clip = await readClipboardFiles()
+    // the queue can only act on absolute local paths and URIs the app understands
+    return { paths: clip.paths.filter((p) => isRemotePath(p) || path.isAbsolute(p)), cut: clip.cut }
   })
   ipcMain.handle('clipboard:writeText', (_e, text: string) => {
     clipboard.writeText(String(text ?? ''))
@@ -2700,6 +3413,20 @@ app.whenReady().then(async () => {
     return launchApp(id, local)
   })
   ipcMain.handle('desktop:isDefaultFileManager', () => isDefaultFileManager())
+  // the header's Control Panel link: this app cannot list a shell namespace, Explorer owns it
+  ipcMain.handle('desktop:openControlPanel', () =>
+    process.platform === 'win32'
+      ? openShellNamespace(WINDOWS_CONTROL_PANEL)
+      : { error: 'windows only' }
+  )
+  // the same header link on KDE/macOS: their own settings app, not ours
+  ipcMain.handle('desktop:openSystemSettings', () => openSystemSettings())
+  ipcMain.handle('desktop:hasSystemSettings', () => {
+    if (process.platform === 'darwin') return true
+    if (process.platform === 'win32') return true
+    return systemSettingsCommand() !== null
+  })
+  ipcMain.handle('app:version', () => app.getVersion())
   ipcMain.handle('desktop:setDefaultFileManager', async () => {
     const res = await setDefaultFileManager(process.execPath, app.getAppPath(), app.isPackaged)
     // remember what the classes' default verbs were so «undo» restores them exactly
@@ -2720,6 +3447,22 @@ app.whenReady().then(async () => {
     else if (action === 'maximize') (w.isMaximized() ? w.unmaximize() : w.maximize())
     else w.close()
   })
+  /** Unsaved work: while on, `close` asks the renderer instead of closing behind its back. */
+  ipcMain.handle('window:close-guard', (e, on: boolean) => {
+    const w = senderWindow(e)
+    if (!w) return false
+    if (on) closeGuards.add(w.id)
+    else closeGuards.delete(w.id)
+    return true
+  })
+  /** The user chose save or discard: tear the window down without asking again. */
+  ipcMain.handle('window:force-close', (e) => {
+    const w = senderWindow(e)
+    if (!w) return false
+    forcedClose.add(w.id)
+    w.destroy()
+    return true
+  })
   ipcMain.handle('app:quit', () => {
     // the tray keeps the window alive on close; a quit must not be turned into a hide
     quitting = true
@@ -2738,6 +3481,8 @@ app.whenReady().then(async () => {
   ipcMain.handle('window:getChrome', () => chrome)
   app.on('before-quit', () => {
     quitting = true
+    // a quit closes every window: an unsaved PDF must not hold the whole app hostage
+    closeGuards.clear()
   })
   ipcMain.handle(
     'window:setTray',
@@ -2865,6 +3610,13 @@ app.whenReady().then(async () => {
   if (process.platform === 'win32' && bootPrefs.winE !== false) {
     const takeover = winETakeover(true, bootPrefs.winEAutostart !== false)
     if (!takeover.ok && takeover.error) console.error('MFM Win+E takeover:', takeover.error)
+  }
+  // An install from before the folder-class split also owned `Folder`, which made Control Panel,
+  // This PC and friends open here. Converge silently: only real folders are ours now.
+  if (process.platform === 'win32') {
+    void migrateWindowsShellRegistration().catch((e) =>
+      console.error('MFM shell registration cleanup:', e instanceof Error ? e.message : String(e))
+    )
   }
 
   const opens = pendingOpens.length ? [...pendingOpens] : firstPath ? [firstPath] : []

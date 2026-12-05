@@ -2,6 +2,7 @@ import { t } from './i18n.ts'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { COMMAND_BY_ID, GROUP_ORDER, groupLabelOf, labelOf, type CommandGroup, type CommandId } from './commands'
 import { CMD_ICON } from './commandIcons'
+import { CMD_COLOR } from './commandColors'
 import { ContextMenu, type MenuItem } from './ContextMenu'
 import { formatAccel } from './keys'
 
@@ -15,6 +16,8 @@ type Props = {
   shortcuts: Record<string, string>
   /** commands that exist but do not apply to what the active pane shows (e.g. a remote folder) */
   disabled?: CommandId[]
+  /** why one of them is off, for its tooltip; the default message is «remote folder» */
+  disabledReason?(id: CommandId): string | undefined
   /** no horizontal row: render only the header's ⋮ button and its all-commands menu */
   collapsed?: boolean
   onRun(id: CommandId, anchor?: { x: number; y: number }): void
@@ -26,12 +29,21 @@ const MORE = 34
  * The command bar. Every item is measured in an off-screen copy first, so a narrow window shows
  * a `…` button instead of silently cutting (or scrolling) the tail of the toolbar.
  */
-export function CommandBar({ items, mode, variant = 'compact', shortcuts, disabled = [], collapsed, onRun }: Props) {
+export function CommandBar({
+  items,
+  mode,
+  variant = 'compact',
+  shortcuts,
+  disabled = [],
+  disabledReason,
+  collapsed,
+  onRun
+}: Props) {
   const ribbon = variant === 'office'
   const bar = useRef<HTMLDivElement>(null)
   const probe = useRef<HTMLDivElement>(null)
   const [shown, setShown] = useState(items.length)
-  const [shownGroups, setShownGroups] = useState(99)
+  const [shownRibbon, setShownRibbon] = useState(items.length)
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
 
   /** The ribbon keeps whole groups together, in the same order the settings page lists them. */
@@ -51,32 +63,68 @@ export function CommandBar({ items, mode, variant = 'compact', shortcuts, disabl
     const el = bar.current
     const m = probe.current
     if (!el || !m) return
-    const widths = [...m.children].map((c) => (c as HTMLElement).offsetWidth + 4)
-    const avail = el.clientWidth - 20
-    let total = 0
+    const cs = getComputedStyle(el)
+    const avail = el.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0)
+    const gap = parseFloat(cs.columnGap) || 4
+    const widths = [...m.children].map((c) => (c as HTMLElement).offsetWidth)
+    const total = widths.reduce((a, b) => a + b, 0) + gap * Math.max(0, widths.length - 1)
+    // the `…` only costs width when something is actually left over
+    if (total <= avail) {
+      setShown(widths.length)
+      return
+    }
+    let used = 0
     let n = 0
     for (const w of widths) {
-      if (total + w > avail - MORE) break
-      total += w
+      const add = w + (n > 0 ? gap : 0)
+      if (used + add > avail - MORE) break
+      used += add
       n++
     }
-    setShown(n >= widths.length ? widths.length : n)
+    setShown(n)
   }
 
   const fitRibbon = () => {
     const el = bar.current
     const m = probe.current
     if (!el || !m) return
-    const avail = el.clientWidth - 12 - MORE
-    let total = 0
-    let n = 0
-    for (const child of [...m.children] as HTMLElement[]) {
-      const w = child.offsetWidth
-      if (total + w > avail) break
-      total += w
-      n++
+    const cs = getComputedStyle(el)
+    const avail = el.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0)
+    // group sections wrap their buttons plus padding and a separator; measure both apart so a
+    // group can also be shown partially instead of dropping its whole width at once
+    const sections = ([...m.children] as HTMLElement[]).map((sec) => {
+      const row = sec.querySelector('.rb-row') as HTMLElement | null
+      const items = row ? ([...row.children] as HTMLElement[]) : []
+      return {
+        chrome: sec.offsetWidth - (row?.offsetWidth ?? 0),
+        gap: row ? parseFloat(getComputedStyle(row).columnGap) || 0 : 0,
+        widths: items.map((b) => b.offsetWidth)
+      }
+    })
+    const total = sections.reduce(
+      (n, s) => n + s.chrome + s.widths.reduce((a, b) => a + b, 0) + s.gap * Math.max(0, s.widths.length - 1),
+      0
+    )
+    const all = sections.reduce((n, s) => n + s.widths.length, 0)
+    if (total <= avail) {
+      setShownRibbon(all)
+      return
     }
-    setShownGroups(n)
+    const budget = avail - MORE
+    let used = 0
+    let count = 0
+    for (const s of sections) {
+      let inGroup = 0
+      for (const w of s.widths) {
+        const add = w + (inGroup > 0 ? s.gap : 0) + (inGroup === 0 ? s.chrome : 0)
+        if (used + add > budget) break
+        used += add
+        inGroup++
+        count++
+      }
+      if (inGroup < s.widths.length) break
+    }
+    setShownRibbon(count)
   }
 
   useLayoutEffect(() => {
@@ -96,6 +144,13 @@ export function CommandBar({ items, mode, variant = 'compact', shortcuts, disabl
     onRun(id, anchor)
   }
 
+  /** The toolbar's glyph in its own colour; both the bar and its `…` menu use the same icon. */
+  const commandIcon = (id: CommandId) => (
+    <span className="cmd-ic" style={{ color: CMD_COLOR[id] }}>
+      {CMD_ICON[id]}
+    </span>
+  )
+
   const menuItems = (list: CommandId[]): MenuItem[] =>
     list
       .map((id) => COMMAND_BY_ID[id])
@@ -104,7 +159,7 @@ export function CommandBar({ items, mode, variant = 'compact', shortcuts, disabl
         id: c.id,
         label: labelOf(c),
         key: formatAccel(shortcuts[c.id] ?? c.key),
-        icon: CMD_ICON[c.id],
+        icon: commandIcon(c.id),
         disabled: disabled.includes(c.id)
       }))
 
@@ -144,14 +199,14 @@ export function CommandBar({ items, mode, variant = 'compact', shortcuts, disabl
         key={(hidden ? 'm:' : '') + id}
         className="cmdb"
         disabled={off}
-        title={`${labelOf(c)} (${formatAccel(shortcuts[id] ?? c.key)})${off ? ' — ' + t('برای پوشهٔ دور در دسترس نیست') : ''}`}
+        title={`${labelOf(c)} (${formatAccel(shortcuts[id] ?? c.key)})${off ? ' — ' + (disabledReason?.(id) ?? t('برای پوشهٔ دور در دسترس نیست')) : ''}`}
         tabIndex={hidden ? -1 : undefined}
         onClick={(ev) => {
           const r = ev.currentTarget.getBoundingClientRect()
           press(id, { x: r.left, y: r.bottom + 2 })
         }}
       >
-        {CMD_ICON[id]}
+        {commandIcon(id)}
         <span>{labelOf(c)}</span>
       </button>
     )
@@ -166,13 +221,13 @@ export function CommandBar({ items, mode, variant = 'compact', shortcuts, disabl
         key={id}
         className="rb"
         disabled={off}
-        title={`${labelOf(c)} (${formatAccel(shortcuts[id] ?? c.key)})${off ? ' — ' + t('برای پوشهٔ دور در دسترس نیست') : ''}`}
+        title={`${labelOf(c)} (${formatAccel(shortcuts[id] ?? c.key)})${off ? ' — ' + (disabledReason?.(id) ?? t('برای پوشهٔ دور در دسترس نیست')) : ''}`}
         onClick={(ev) => {
           const r = ev.currentTarget.getBoundingClientRect()
           press(id, { x: r.left, y: r.bottom + 2 })
         }}
       >
-        {CMD_ICON[id]}
+        {commandIcon(id)}
         <span className="rb-label">{t(c.short ?? c.label)}</span>
       </button>
     )
@@ -186,11 +241,19 @@ export function CommandBar({ items, mode, variant = 'compact', shortcuts, disabl
   )
 
   if (ribbon) {
-    const hidden = groups.slice(shownGroups).flatMap((g) => g.items)
+    let left = shownRibbon
+    const visible = groups
+      .map((g) => {
+        const take = Math.max(0, Math.min(left, g.items.length))
+        left -= take
+        return { id: g.id, items: g.items.slice(0, take) }
+      })
+      .filter((g) => g.items.length > 0)
+    const hidden = groups.flatMap((g) => g.items).slice(shownRibbon)
     return (
       <>
         <div className="cmdbar ribbon" ref={bar}>
-          {groups.slice(0, shownGroups).map((g) => group(g))}
+          {visible.map((g) => group(g))}
           {hidden.length > 0 && (
             <button
               className="rb rb-more"

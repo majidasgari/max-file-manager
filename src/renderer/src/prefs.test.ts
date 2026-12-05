@@ -19,6 +19,9 @@ test('mergePrefs keeps real values and coerces booleans', () => {
   assert.equal(p.layout, 'single')
   assert.equal(p.sidebar, 'float')
   assert.equal(p.rounded, false)
+  assert.equal(mergePrefs({}).tabShape, 'classic')
+  assert.equal(mergePrefs({ tabShape: 'pill' }).tabShape, 'pill')
+  assert.equal(mergePrefs({ tabShape: 'nonsense' as any }).tabShape, 'classic')
   assert.equal(p.dualSplit, 0.65)
   assert.equal(p.sidebarWidth, 208)
   assert.equal(p.confirmDelete, DEFAULTS.confirmDelete)
@@ -27,12 +30,16 @@ test('mergePrefs keeps real values and coerces booleans', () => {
   assert.equal(mergePrefs({ sidebarWidth: 100 }).sidebarWidth, 160)
   assert.equal(mergePrefs({ sidebarWidth: 800 }).sidebarWidth, 600)
   assert.equal(mergePrefs({ sidebarWidth: 320 }).sidebarWidth, 320)
-  assert.equal(p.sidebarTone, 1)
-  assert.equal(mergePrefs({ sidebarTone: 2 }).sidebarTone, 2)
+  assert.equal(p.sidebarTone, 0)
+  assert.equal(mergePrefs({ sidebarTone: 0 }).sidebarTone, 0)
+  assert.equal(mergePrefs({ sidebarTone: 3 }).sidebarTone, 3)
   assert.equal(mergePrefs({ sidebarTone: 5 }).sidebarTone, 5)
   assert.equal(mergePrefs({ sidebarTone: 6 }).sidebarTone, 6)
-  assert.equal(mergePrefs({ sidebarTone: 0 as any }).sidebarTone, 1)
-  assert.equal(mergePrefs({ sidebarTone: 7 as any }).sidebarTone, 1)
+  assert.equal(mergePrefs({ sidebarTone: 7 as any }).sidebarTone, 0)
+  assert.equal(mergePrefs({ sidebarTone: -1 as any }).sidebarTone, 0)
+  assert.equal(p.contentTone, 0)
+  assert.equal(mergePrefs({ contentTone: 2 }).contentTone, 2)
+  assert.equal(mergePrefs({ contentTone: 9 as any }).contentTone, 0)
   assert.deepEqual(p.sidebarCollapsed, [])
   assert.deepEqual(mergePrefs({ sidebarCollapsed: ['places', 'labels'] }).sidebarCollapsed, ['places', 'labels'])
   assert.deepEqual(mergePrefs({ sidebarCollapsed: 'invalid' as any }).sidebarCollapsed, [])
@@ -79,6 +86,18 @@ test('caption buttons: known themes and sides keep, nonsense falls back', () => 
   assert.equal(mergePrefs({ titlebarButtons: 'aqua' as never }).titlebarButtons, 'default')
   assert.equal(mergePrefs({ titlebarSide: 'left' }).titlebarSide, 'left')
   assert.equal(mergePrefs({ titlebarSide: 'top' as never }).titlebarSide, 'right')
+})
+
+test('layout: tabs stay on top, horizontal and the sidebar on the left by default', () => {
+  assert.equal(mergePrefs({}).tabsPlace, 'top')
+  assert.equal(mergePrefs({}).tabsVertical, false)
+  assert.equal(mergePrefs({}).sidebarSide, 'left')
+  assert.equal(mergePrefs({ tabsPlace: 'bottom' }).tabsPlace, 'bottom')
+  assert.equal(mergePrefs({ tabsVertical: true }).tabsVertical, true)
+  assert.equal(mergePrefs({ sidebarSide: 'right' }).sidebarSide, 'right')
+  assert.equal(mergePrefs({ tabsPlace: 'left' as never }).tabsPlace, 'top')
+  assert.equal(mergePrefs({ tabsVertical: 'yes' as never }).tabsVertical, false)
+  assert.equal(mergePrefs({ sidebarSide: 'top' as never }).sidebarSide, 'left')
 })
 
 test('mergePrefs drops non-string icon dirs', () => {
@@ -238,6 +257,27 @@ test('toolbar: visible by default, only an explicit false hides it', () => {
   assert.equal(mergePrefs({ toolbarVisible: 'no' as never }).toolbarVisible, true)
 })
 
+test('toolbar: v3 puts the zoom pair at the head of the view group once', () => {
+  const old = [
+    'newItem', 'copy', 'move', 'sync', 'edit', 'rename', 'trash', 'size',
+    'look', 'previewPane', 'undo', 'newTab', 'flat', 'dupes', 'terminal'
+  ]
+  const p = mergePrefs({ prefsVersion: 2, toolbar: old })
+  assert.equal(p.prefsVersion, 3)
+  assert.deepEqual(p.toolbar.slice(8, 11), ['zoomOut', 'zoomIn', 'look'])
+  // merging the migrated value again must not add it twice
+  const again = mergePrefs({ ...p })
+  assert.equal(again.toolbar.filter((id) => id === 'zoomIn').length, 1)
+  assert.equal(again.toolbar.filter((id) => id === 'zoomOut').length, 1)
+  // a custom toolbar with no view command still gains them, at the end
+  assert.deepEqual(mergePrefs({ prefsVersion: 2, toolbar: ['newItem', 'copy', 'trash'] }).toolbar.slice(-2), [
+    'zoomOut',
+    'zoomIn'
+  ])
+  // the shipped default carries them too
+  assert.ok(DEFAULT_TOOLBAR.includes('zoomIn') && DEFAULT_TOOLBAR.includes('zoomOut'))
+})
+
 test('folder view memory: on by default and only stored views are gated', () => {
   // an old prefs file without the key gets the default, nonsense is not trusted either
   assert.equal(mergePrefs({}).rememberFolderView, true)
@@ -283,4 +323,30 @@ test('sync jobs and pair directions: invalid disk values are dropped, valid ones
   assert.deepEqual(mergePrefs({}).syncJobs, [])
   assert.deepEqual(mergePrefs({ syncJobs: 'nope' as never }).syncJobs, [])
   assert.deepEqual(mergePrefs({ syncPairDirs: null as never }).syncPairDirs, {})
+})
+
+test('the conflict policy survives, and the old two checkboxes migrate onto it', () => {
+  assert.equal(mergePrefs({}).transferConflict, 'keep')
+  assert.equal(mergePrefs({ transferConflict: 'overwrite' }).transferConflict, 'overwrite')
+  assert.equal(mergePrefs({ transferConflict: 'nonsense' as any }).transferConflict, 'keep')
+  // a state written before the policy existed
+  assert.equal(mergePrefs({ transferSkipExisting: true } as any).transferConflict, 'skip')
+  assert.equal(mergePrefs({ transferNewerOnly: true } as any).transferConflict, 'newer')
+  // an explicit policy wins over a stale flag
+  assert.equal(
+    mergePrefs({ transferConflict: 'overwrite', transferSkipExisting: true } as any).transferConflict,
+    'overwrite'
+  )
+})
+
+test('the archive engine is opt-in with a bounded ZIP browse size', () => {
+  const off = mergePrefs({})
+  assert.equal(off.archiveEnabled, false)
+  assert.equal(off.archiveZipMaxMB, 100)
+  assert.equal(mergePrefs({ archiveEnabled: true }).archiveEnabled, true)
+  assert.equal(mergePrefs({ archiveEnabled: 'yes' as any }).archiveEnabled, false)
+  assert.equal(mergePrefs({ archiveZipMaxMB: 0 }).archiveZipMaxMB, 0)
+  assert.equal(mergePrefs({ archiveZipMaxMB: 512 }).archiveZipMaxMB, 512)
+  assert.equal(mergePrefs({ archiveZipMaxMB: -5 as any }).archiveZipMaxMB, 100)
+  assert.equal(mergePrefs({ archiveZipMaxMB: 99999 }).archiveZipMaxMB, 100)
 })

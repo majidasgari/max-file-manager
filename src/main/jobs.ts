@@ -1,18 +1,43 @@
 import { createReadStream, createWriteStream, promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { freeName } from './ops.ts'
+import { freeName, removePermanent } from './ops.ts'
+import { conflictOf, type ConflictPolicy } from '../shared/conflict.ts'
 import { isRemotePath, remoteJoin, remoteName, remoteOriginKey } from '../shared/remote-path.ts'
 import type { RemoteControl, RemoteFs } from './remote-core.ts'
 import type { Result } from './types.ts'
 
-export type JobKind = 'copy' | 'move'
+export type JobKind = 'copy' | 'move' | 'delete'
 export type JobState = 'queued' | 'running' | 'paused' | 'done' | 'cancelled' | 'error'
+
+/** One line of a job's file log: what happened to a single path. */
+export type JobFile = {
+  path: string
+  state: 'copied' | 'removed' | 'skipped' | 'failed'
+  size?: number
+  /** this copy replaced a file that was already there */
+  overwrote?: boolean
+  /** a stable token ('exists' | 'newer') for a skip, or the error text of a failure */
+  note?: string
+}
+
+/**
+ * The per-file log of a transfer. Copied entries are a rolling window (a 40k-file folder must not
+ * grow the strip's memory or IPC payload), while skips and failures are kept in full: they are the
+ * lines the user actually goes looking for.
+ */
+export type JobLog = {
+  copied: { entries: JobFile[]; total: number; dropped: number }
+  skipped: { entries: JobFile[]; total: number }
+  failed: { entries: JobFile[]; total: number }
+}
 
 export type Job = {
   id: string
   kind: JobKind
   label: string
+  /** where the files are going, so the strip can name the target instead of guessing */
+  dest: string
   state: JobState
   bytes: number
   done: number
@@ -21,18 +46,34 @@ export type Job = {
   speed: number
   current: string
   errors: string[]
-  /** sources left alone by the transfer filters */
+  /** sources left alone by the conflict policy */
   skipped: number
+  /** files that replaced an existing destination file */
+  overwrites: number
+  /** what this job does when the destination name is taken */
+  conflict: ConflictPolicy
+  /** a delete job's flavour: permanent (true) or to the OS trash (false) */
+  permanent?: boolean
 }
 
-/** Transfer filters the user can set in preferences. */
+/** Transfer options the user can set in preferences. */
 export type JobOpts = {
-  /** a name that already exists in the destination is left alone instead of becoming "name (2)" */
+  /** keep both (default), replace, skip, or replace only when the source is newer */
+  conflict?: ConflictPolicy
+  /** legacy aliases of conflict: 'skip' */
   skipExisting?: boolean
-  /** only copy when the source is newer than the existing destination file */
+  /** legacy aliases of conflict: 'newer' */
   newerOnly?: boolean
   /** bytes per second ceiling, 0 or missing = unlimited */
   limitBps?: number
+}
+
+/** What a delete job needs besides its paths. */
+export type RemoveOpts = {
+  /** permanent delete (default); false sends each item to the OS trash in one call */
+  permanent?: boolean
+  /** the trash driver — only the local platform has one */
+  trash?: (p: string) => Promise<void>
 }
 
 type Ctl = { paused: boolean; cancelled: boolean; limitBps?: number }
@@ -40,10 +81,17 @@ type UndoRec = { label: string; pairs: [string, string][]; inverse: 'rename' | '
 
 export type Engine = {
   start(kind: JobKind, sources: string[], dest: string, opts?: JobOpts): Job
+  /**
+   * Delete through the same queue as transfers, so the UI gets a percentage and a per-file log.
+   * `result` settles when this job (not the whole queue) is finished.
+   */
+  remove(paths: string[], opts?: RemoveOpts): { job: Job; result: Promise<Result> }
   pause(id: string): void
   resume(id: string): void
   cancel(id: string): void
   list(): Job[]
+  /** the per-file log of one job, or null when it is unknown or already cleared */
+  files(id: string): JobLog | null
   clear(): void
   renameMany(pairs: { from: string; to: string }[]): Promise<Result>
   makeDir(dir: string, name: string): Promise<Result>
@@ -79,13 +127,18 @@ async function measure(p: string): Promise<{ bytes: number; files: number }> {
   return { bytes, files }
 }
 
+/** Called once per file that made it to the destination, with enough to log it. */
+type OnFile = (file?: { path: string; size: number; overwrote?: boolean }) => void
+
 async function copyFile(
   src: string,
   dest: string,
   ctl: Ctl,
   onBytes: (n: number) => void,
-  onFile: () => void
+  onFile: OnFile,
+  checkExists = false
 ): Promise<void> {
+  const replaced = checkExists ? !!(await fs.lstat(dest).catch(() => null)) : false
   const rs = createReadStream(src, { highWaterMark: 1 << 20 })
   const ws = createWriteStream(dest)
   let aborted = false
@@ -127,7 +180,7 @@ async function copyFile(
   })
   const st = await fs.stat(src).catch(() => null)
   if (st) await fs.utimes(dest, st.atime, st.mtime).catch(() => {})
-  onFile()
+  onFile({ path: src, size: st?.size ?? 0, overwrote: replaced })
 }
 
 async function copyTree(
@@ -135,23 +188,24 @@ async function copyTree(
   dest: string,
   ctl: Ctl,
   onBytes: (n: number) => void,
-  onFile: () => void
+  onFile: OnFile,
+  checkExists = false
 ): Promise<void> {
   if (ctl.cancelled) throw new Error('cancelled')
   const st = await fs.lstat(src)
   if (st.isSymbolicLink()) {
     await fs.symlink(await fs.readlink(src), dest)
-    onFile()
+    onFile({ path: src, size: 0 })
     return
   }
   if (st.isDirectory()) {
     await fs.mkdir(dest, { recursive: true })
     for (const k of await fs.readdir(src)) {
-      await copyTree(path.join(src, k), path.join(dest, k), ctl, onBytes, onFile)
+      await copyTree(path.join(src, k), path.join(dest, k), ctl, onBytes, onFile, checkExists)
     }
     return
   }
-  await copyFile(src, dest, ctl, onBytes, onFile)
+  await copyFile(src, dest, ctl, onBytes, onFile, checkExists)
 }
 
 // shortcut: cancelled transfers leave a partially filled directory (files are removed, dirs are not) and undo only covers move/rename/mkdir; upgrade when transfers get a journal.
@@ -242,13 +296,14 @@ export function createEngine(emit: (job: Job) => void, remote?: RemoteFs): Engin
     dest: string,
     ctl: Ctl,
     onBytes: (n: number) => void,
-    onFile: () => void
+    onFile: OnFile,
+    checkExists = false
   ): Promise<void> {
     if (ctl.cancelled) throw new Error('cancelled')
     const srcRemote = isRemotePath(src)
     const destRemote = isRemotePath(dest)
     if (!srcRemote && !destRemote) {
-      await copyTree(src, dest, ctl, onBytes, onFile)
+      await copyTree(src, dest, ctl, onBytes, onFile, checkExists)
       return
     }
     const rfs = requireRemote()
@@ -262,7 +317,7 @@ export function createEngine(emit: (job: Job) => void, remote?: RemoteFs): Engin
         const listing = await rfs.list(src, true)
         for (const entry of listing.entries) {
           if (ctl.cancelled) throw new Error('cancelled')
-          await transferTree(entry.path, joinAny(dest, entry.name), ctl, onBytes, onFile)
+          await transferTree(entry.path, joinAny(dest, entry.name), ctl, onBytes, onFile, checkExists)
         }
         return
       }
@@ -279,14 +334,14 @@ export function createEngine(emit: (job: Job) => void, remote?: RemoteFs): Engin
       } else {
         await rfs.downloadFile(src, dest, control)
       }
-      onFile()
+      onFile({ path: src, size: st.size })
       return
     }
     const st = await fs.lstat(src)
     if (st.isSymbolicLink()) {
       if (destRemote) throw new Error('symbolic links cannot be copied to a remote folder')
       await fs.symlink(await fs.readlink(src), dest)
-      onFile()
+      onFile({ path: src, size: 0 })
       return
     }
     if (st.isDirectory()) {
@@ -294,13 +349,15 @@ export function createEngine(emit: (job: Job) => void, remote?: RemoteFs): Engin
       else await fs.mkdir(dest, { recursive: true })
       for (const name of await fs.readdir(src)) {
         if (ctl.cancelled) throw new Error('cancelled')
-        await transferTree(path.join(src, name), joinAny(dest, name), ctl, onBytes, onFile)
+        await transferTree(path.join(src, name), joinAny(dest, name), ctl, onBytes, onFile, checkExists)
       }
       return
     }
-    if (destRemote) await rfs.uploadFile(src, dest, control)
-    else await copyFile(src, dest, ctl, onBytes, onFile)
-    if (destRemote) onFile()
+    if (destRemote) {
+      const replaced = checkExists && !!(await rfs.stat(dest))
+      await rfs.uploadFile(src, dest, control)
+      onFile({ path: src, size: st.size, overwrote: replaced })
+    } else await copyFile(src, dest, ctl, onBytes, onFile, checkExists)
   }
 
   const lastEmit = new Map<string, number>()
@@ -309,6 +366,38 @@ export function createEngine(emit: (job: Job) => void, remote?: RemoteFs): Engin
     if (!force && now - (lastEmit.get(job.id) ?? 0) < 120) return
     lastEmit.set(job.id, now)
     emit(clone(job))
+  }
+  /** copied lines are capped (rolling); skips and failures are kept whole */
+  const LOG_CAP = 2000
+  const logs = new Map<string, JobLog>()
+  const logFor = (id: string): JobLog => {
+    let l = logs.get(id)
+    if (!l) {
+      l = {
+        copied: { entries: [], total: 0, dropped: 0 },
+        skipped: { entries: [], total: 0 },
+        failed: { entries: [], total: 0 }
+      }
+      logs.set(id, l)
+    }
+    return l
+  }
+  const record = (job: Job, entry: JobFile): void => {
+    const l = logFor(job.id)
+    if (entry.state === 'copied' || entry.state === 'removed') {
+      l.copied.total++
+      l.copied.entries.push(entry)
+      // prune in one go instead of shifting on every file
+      if (l.copied.entries.length > LOG_CAP + 512) {
+        const drop = l.copied.entries.length - LOG_CAP
+        l.copied.entries.splice(0, drop)
+        l.copied.dropped += drop
+      }
+      return
+    }
+    const bucket = entry.state === 'skipped' ? l.skipped : l.failed
+    bucket.total++
+    if (bucket.entries.length < LOG_CAP) bucket.entries.push(entry)
   }
   const undoPush = (label: string, pairs: [string, string][], inverse: UndoRec['inverse'] = 'rename') => {
     undoStack.push({ label, pairs, inverse })
@@ -319,7 +408,9 @@ export function createEngine(emit: (job: Job) => void, remote?: RemoteFs): Engin
     const job: Job = {
       id: 'j' + ++seq,
       kind,
-      label: '',
+      // named from the start, so a queued row in the strip is not a bare “…”
+      label: sources.length === 1 ? baseOf(sources[0]) : `${sources.length} مورد`,
+      dest,
       state: 'queued',
       bytes: 0,
       done: 0,
@@ -328,12 +419,17 @@ export function createEngine(emit: (job: Job) => void, remote?: RemoteFs): Engin
       speed: 0,
       current: '',
       errors: [],
-      skipped: 0
+      skipped: 0,
+      overwrites: 0,
+      conflict: 'keep'
     }
     const ctl: Ctl = { paused: false, cancelled: false, limitBps: opts.limitBps ?? 0 }
     jobs.set(job.id, job)
     ctls.set(job.id, ctl)
     push(job, true)
+
+    const policy = conflictOf(opts)
+    job.conflict = policy
 
     chained = chained.then(async () => {
       if (ctl.cancelled) {
@@ -342,7 +438,6 @@ export function createEngine(emit: (job: Job) => void, remote?: RemoteFs): Engin
         return
       }
       job.state = 'running'
-      job.label = sources.length === 1 ? baseOf(sources[0]) : `${sources.length} مورد`
       push(job, true)
 
       const pairs: [string, string][] = []
@@ -356,24 +451,28 @@ export function createEngine(emit: (job: Job) => void, remote?: RemoteFs): Engin
         }
         for (const s of sources) {
           const natural = joinAny(dest, baseOf(s))
-          if (opts.skipExisting || opts.newerOnly) {
+          // keep both is the one policy that never needs to look: freeName answers for a free name too
+          let target = policy === 'keep' ? await freeNameAny(natural) : natural
+          if (policy !== 'keep') {
             const there = await statAny(natural)
             if (there) {
-              if (opts.skipExisting) {
+              if (policy === 'skip') {
                 job.skipped++
+                record(job, { path: s, state: 'skipped', note: 'exists' })
                 continue
               }
-              const here = await statAny(s)
-              if (here && there.mtime >= here.mtime) {
-                job.skipped++
-                continue
+              if (policy === 'newer') {
+                const here = await statAny(s)
+                if (here && there.mtime >= here.mtime) {
+                  job.skipped++
+                  record(job, { path: s, state: 'skipped', note: 'newer' })
+                  continue
+                }
               }
-              // newerOnly and the destination is older: this run replaces it on purpose
-              pairs.push([s, natural])
-              continue
+              // overwrite (or newer with an older destination): this run replaces it on purpose
             }
           }
-          pairs.push([s, await freeNameAny(natural)])
+          pairs.push([s, target])
           const m = await measureAny(s)
           job.bytes += m.bytes
           job.files += m.files
@@ -411,10 +510,21 @@ export function createEngine(emit: (job: Job) => void, remote?: RemoteFs): Engin
                 job.done += n
                 push(job)
               },
-              () => {
+              (file) => {
                 job.filesDone++
+                if (file) {
+                  if (file.overwrote) job.overwrites++
+                  record(job, {
+                    path: file.path,
+                    state: 'copied',
+                    size: file.size,
+                    overwrote: file.overwrote
+                  })
+                }
                 push(job)
-              }
+              },
+              // overwrite and newer may replace an existing file, so the copy reports it
+              policy === 'overwrite' || policy === 'newer'
             )
             if (kind === 'move') {
               await removeAny(src)
@@ -422,7 +532,9 @@ export function createEngine(emit: (job: Job) => void, remote?: RemoteFs): Engin
             }
           } catch (e: any) {
             if (ctl.cancelled) break
-            job.errors.push(`${baseOf(src)}: ${e?.message ?? String(e)}`)
+            const note = String(e?.message ?? e)
+            job.errors.push(`${baseOf(src)}: ${note}`)
+            record(job, { path: src, state: 'failed', note })
           }
         }
         if (movedPairs.length) undoPush(`انتقال ${movedPairs.length} مورد`, movedPairs)
@@ -439,6 +551,131 @@ export function createEngine(emit: (job: Job) => void, remote?: RemoteFs): Engin
     return clone(job)
   }
 
+  function remove(
+    paths: string[],
+    opts: RemoveOpts = {}
+  ): { job: Job; result: Promise<Result> } {
+    const permanent = opts.permanent !== false
+    // the same guard every store gets: no relative paths, no empty strings
+    const list = paths.filter((p) => typeof p === 'string' && (isRemotePath(p) || path.isAbsolute(p)))
+    const job: Job = {
+      id: 'j' + ++seq,
+      kind: 'delete',
+      label: list.length === 1 ? baseOf(list[0]) : `${list.length} مورد`,
+      dest: '',
+      state: 'queued',
+      bytes: 0,
+      done: 0,
+      files: 0,
+      filesDone: 0,
+      speed: 0,
+      current: '',
+      errors: [],
+      skipped: 0,
+      overwrites: 0,
+      conflict: 'keep',
+      permanent
+    }
+    const ctl: Ctl = { paused: false, cancelled: false }
+    jobs.set(job.id, job)
+    ctls.set(job.id, ctl)
+    push(job, true)
+
+    let finished = 0
+    let finish!: (r: Result) => void
+    const result = new Promise<Result>((r) => (finish = r))
+
+    chained = chained.then(async () => {
+      if (ctl.cancelled) {
+        job.state = 'cancelled'
+        push(job, true)
+        finish({ done: 0, errors: [] })
+        return
+      }
+      job.state = 'running'
+      push(job, true)
+
+      // a percentage needs a total first; for a trashed folder this walk is also the only
+      // per-file figure the OS call will ever reveal
+      const measured: { bytes: number; files: number }[] = []
+      for (const p of list) {
+        const m = await measureAny(p).catch(() => ({ bytes: 0, files: 0 }))
+        measured.push(m)
+        job.bytes += m.bytes
+        job.files += m.files
+      }
+      push(job, true)
+
+      let lastBytes = 0
+      let lastAt = Date.now()
+      const timer = setInterval(() => {
+        const now = Date.now()
+        job.speed = Math.round((job.done - lastBytes) / Math.max(0.2, (now - lastAt) / 1000))
+        lastBytes = job.done
+        lastAt = now
+        push(job)
+      }, 500)
+
+      try {
+        for (let i = 0; i < list.length; i++) {
+          const p = list[i]
+          if (ctl.cancelled) break
+          job.current = baseOf(p)
+          push(job, true)
+          try {
+            if (isRemotePath(p)) {
+              // a remote store has no recycle bin: this call is permanent whatever the flag says
+              await requireRemote().remove(p)
+            } else if (!permanent) {
+              if (!opts.trash) throw new Error('the trash is not available in this window')
+              await opts.trash(p)
+            } else {
+              await removePermanent(p, {
+                onFile: (file, size) => {
+                  job.filesDone++
+                  record(job, { path: file, state: 'removed', size })
+                  push(job)
+                },
+                onBytes: (n) => {
+                  job.done += n
+                  push(job)
+                },
+                cancelled: () => ctl.cancelled,
+                waitIfPaused: async () => {
+                  while (ctl.paused && !ctl.cancelled) await sleep(100)
+                }
+              })
+              finished++
+              // the per-file lines came from the walk above; the item itself needs no extra line
+              continue
+            }
+            // one opaque OS call: credit the whole measured item at once
+            job.filesDone += measured[i].files
+            job.done += measured[i].bytes
+            record(job, { path: p, state: 'removed', size: measured[i].bytes })
+            finished++
+          } catch (e: any) {
+            if (ctl.cancelled) break
+            const note = String(e?.message ?? e)
+            job.errors.push(`${baseOf(p)}: ${note}`)
+            record(job, { path: p, state: 'failed', note })
+          }
+        }
+        job.state = ctl.cancelled ? 'cancelled' : job.errors.length ? 'error' : 'done'
+        if (job.state === 'done') job.done = job.bytes
+      } catch (e: any) {
+        job.state = 'error'
+        job.errors.push(String(e?.message ?? e))
+      } finally {
+        clearInterval(timer)
+        job.speed = 0
+        push(job, true)
+        finish({ done: finished, errors: [...job.errors] })
+      }
+    })
+    return { job: clone(job), result }
+  }
+
   function setPause(id: string, paused: boolean) {
     const ctl = ctls.get(id)
     const job = jobs.get(id)
@@ -450,6 +687,7 @@ export function createEngine(emit: (job: Job) => void, remote?: RemoteFs): Engin
 
   return {
     start,
+    remove,
     pause: (id) => setPause(id, true),
     resume: (id) => setPause(id, false),
     cancel: (id) => {
@@ -457,8 +695,21 @@ export function createEngine(emit: (job: Job) => void, remote?: RemoteFs): Engin
       if (ctl) ctl.cancelled = true
     },
     list: () => [...jobs.values()].map(clone),
+    files: (id) => {
+      const l = logs.get(id)
+      if (!l) return null
+      return {
+        copied: { entries: [...l.copied.entries], total: l.copied.total, dropped: l.copied.dropped },
+        skipped: { entries: [...l.skipped.entries], total: l.skipped.total },
+        failed: { entries: [...l.failed.entries], total: l.failed.total }
+      }
+    },
     clear: () => {
-      for (const [id, j] of jobs) if (j.state !== 'running' && j.state !== 'paused') jobs.delete(id)
+      for (const [id, j] of jobs)
+        if (j.state !== 'running' && j.state !== 'paused') {
+          jobs.delete(id)
+          logs.delete(id)
+        }
     },
     renameMany: async (pairs) => {
       const errors: string[] = []

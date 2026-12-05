@@ -1,10 +1,12 @@
 import { t } from './i18n.ts'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, type Entry, type Listing } from './api'
-import { dragOutPaths, holdDragOut, keepDragPaths, releaseDragOut } from './drag'
+import { dragOutPaths, holdDragOut, keepDragPaths, pathsOf, releaseDragOut } from './drag'
+import { dropDestFor } from './drop.ts'
 import { dragLog } from './draglog'
 import type { ColId } from './prefs'
 import {
+  baseName,
   crumbs,
   fa,
   fileUri,
@@ -19,11 +21,13 @@ import {
   mediaUrl,
   thumbUrl,
   orderEntries,
+  paneEntries,
   typeLabel,
   type SortKey
 } from './format'
 import { PreviewPanel } from './PreviewPanel'
-import { CloudMark, EntryIcon, EyeIcon, EyeOffIcon, FilterIcon, LinkIcon, LockIcon, SortIcon } from './Icons'
+import { TabStrip } from './TabStrip'
+import { ArchiveOpenIcon, CloudMark, EntryIcon, EyeIcon, EyeOffIcon, FilterIcon, LinkIcon, LockIcon, SortIcon } from './Icons'
 import {
   ArrowUpIcon,
   ChevronDownIcon,
@@ -80,6 +84,8 @@ export type PaneState = {
   results: Entry[] | null
   /** archive path while virtual.kind === 'archive' */
   archive: string | null
+  /** which folder is open inside that archive (`''` is its root) */
+  archiveDir: string
   /** this pane shows a preview of an entry instead of a listing */
   preview: { entry: Entry; from: number } | null
   error: string
@@ -91,6 +97,8 @@ export type PaneState = {
 export type SearchQuery = { query: string; content: string; regex: boolean }
 
 type Props = {
+  /** files remembered by Ctrl+X; they are dimmed until the paste lands */
+  cutPaths?: string[]
   index: number
   pane: PaneState
   active: boolean
@@ -114,6 +122,8 @@ type Props = {
   hideSingleTab: boolean
   /** dual layout with a multi-tab sibling: keep both strips so the panes stay symmetric */
   forceTabStrip?: boolean
+  /** the tabs are drawn as a vertical column in the sidebar, not inside this pane */
+  tabsInSidebar?: boolean
   /** kind → icon file of the preferred desktop theme; empty means our line glyphs */
   iconSet?: Record<string, string>
   sizeFormat: 'human' | 'bytes'
@@ -139,6 +149,8 @@ type Props = {
   onUp(): void
   onRefresh(): void
   onOpen(path: string): void
+  /** jump to a folder inside the open archive ('' is its root) */
+  onArchiveDir(inner: string): void
   onSel(paths: string[], mode: 'set' | 'toggle'): void
   /** a plain click on the empty space: drop the highlight but keep the keyboard cursor there */
   onCursor(path: string | null): void
@@ -208,6 +220,7 @@ const isImageName = (n: string) => /\.(png|jpe?g|gif|webp|bmp|avif|svg|ico)$/i.t
 
 export function Pane(props: Props) {
   const { pane, sort, active, view } = props
+  const cutSet = new Set(props.cutPaths ?? [])
   const [scrollTop, setScrollTop] = useState(0)
   const [box, setBox] = useState({ w: 600, h: 600 })
   const [searchOpen, setSearchOpen] = useState(false)
@@ -228,6 +241,7 @@ export function Pane(props: Props) {
   const [regex, setRegex] = useState(false)
   const listRef = useRef<HTMLDivElement>(null)
   const headRef = useRef<HTMLDivElement>(null)
+  const crumbsRef = useRef<HTMLDivElement | null>(null)
   const anchor = useRef(0)
 
   // a ref callback, not a mount effect: the rows element is unmounted while this pane shows a
@@ -391,7 +405,7 @@ export function Pane(props: Props) {
     return () => ro.disconnect()
   }, [])
 
-  const source = pane.virtual && pane.results ? pane.results : (pane.listing?.entries ?? [])
+  const source = paneEntries(pane)
   const pinSet = useMemo(() => new Set(pane.listing?.pins ?? []), [pane.listing?.pins])
   const labelMap = pane.listing?.labels ?? {}
   const ratingMap = pane.listing?.ratings ?? {}
@@ -418,6 +432,18 @@ export function Pane(props: Props) {
   const entries = useMemo(() => groups.flatMap((g) => g.entries), [groups])
 
   const cur = pane.tabs[pane.ti]
+  /** the folders opened inside the archive, as breadcrumb segments with their inner paths */
+  const archiveCrumbs = (() => {
+    const dir = pane.archiveDir ?? ''
+    if (!dir) return []
+    const out: { name: string; inner: string }[] = []
+    let acc = ''
+    for (const part of dir.split('/').filter(Boolean)) {
+      acc = acc ? `${acc}/${part}` : part
+      out.push({ name: part, inner: acc })
+    }
+    return out
+  })()
   // a single tab needs no strip; the + then lives in the path row so a new tab is still one click away
   const showTabs = props.forceTabStrip || pane.tabs.length > 1 || !props.hideSingleTab
   const TILE = tileGeo(props.tileSize, props.nameLines, props.gridMeta.length)
@@ -436,6 +462,28 @@ export function Pane(props: Props) {
     props.onMetrics?.({ cols, rows })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cols, rows])
+
+  // The breadcrumb keeps every name at its natural width and scrolls instead; a narrow pane shows
+  // the end of the path (the folder you are in), so it is pinned to the right on every change.
+  useEffect(() => {
+    const el = crumbsRef.current
+    if (!el) return
+    const pin = (): void => {
+      el.scrollLeft = el.scrollWidth
+    }
+    pin()
+    // a second pass after the browser has laid the fresh crumbs out (fonts, ellipsis-free widths)
+    const raf = requestAnimationFrame(pin)
+    let ro: ResizeObserver | null = null
+    if (typeof ResizeObserver === 'function') {
+      ro = new ResizeObserver(pin)
+      ro.observe(el)
+    }
+    return () => {
+      cancelAnimationFrame(raf)
+      ro?.disconnect()
+    }
+  }, [cur, addrEdit])
 
   // windowing: blocks (groups) are laid out first, then only the rows/tiles on screen are mounted
   const HEADER_H = 26
@@ -580,25 +628,39 @@ export function Pane(props: Props) {
   // rows carry their own paths (not text) so a drag between panes stays typed
   const dragPaths = (path: string) => (pane.sel.includes(path) ? pane.sel : [path])
 
+  /**
+   * The folder under the pointer while a drag is in flight — the only answer the UI gives to «may
+   * I drop this here?». A native drag (Windows/macOS) can finish without `dragleave`, so `drop` and
+   * `dragend` clear it too.
+   */
+  const [dropOver, setDropOver] = useState<string | null>(null)
+  useEffect(() => {
+    const clear = () => setDropOver(null)
+    window.addEventListener('dragend', clear)
+    window.addEventListener('drop', clear)
+    return () => {
+      window.removeEventListener('dragend', clear)
+      window.removeEventListener('drop', clear)
+    }
+  }, [])
+
   const startDrag = (ev: React.DragEvent, path: string, _dir = false) => {
     const paths = dragPaths(path)
     if (!paths.length) return
     keepDragPaths(paths)
     holdDragOut(paths)
     dragLog(`start ${path} all='${paths.join(',')}'`)
-    // One drag session per gesture. Chromium's own HTML5 drag and `wc.startDrag` in main are two
-    // native drags for the same mouse-down: on Windows the second crashes the process, and on
-    // macOS the second re-activates this app mid-drag (the target app drops behind) while the
-    // pasteboard also carries a URL rather than a file — Telegram reads that as a zero-byte file
-    // promise («file parts invalid»). Cancel the HTML one and keep the real file drag from main;
-    // it lands back here as `Files`, and `dropFiles` recognises our own paths as internal.
-    // Linux keeps the HTML drag: `startDrag` is not reliable under Wayland and both orders were
-    // tested there.
-    if (api.platform !== 'linux') {
+
+    // Windows and macOS: wc.startDrag in main avoids conflicting with Chromium's HTML drag
+    if (api.platform === 'win32' || api.platform === 'darwin') {
       ev.preventDefault()
       api.dragOut(paths)
       return
     }
+
+    // Linux (KDE & Wayland/X11):
+    // HTML5 dataTransfer carries text/uri-list for Wayland compositors (translates to File in browsers),
+    // while api.dragOut invokes wc.startDrag for desktop apps.
     ev.dataTransfer.setData('application/x-mfm', JSON.stringify(paths))
     ev.dataTransfer.setData('text/uri-list', paths.map(fileUri).join('\r\n'))
     ev.dataTransfer.setData('text/plain', paths.join('\n'))
@@ -606,18 +668,38 @@ export function Pane(props: Props) {
     api.dragOut(paths)
   }
 
-  const allowDrop = (ev: React.DragEvent) => {
+  const allowDrop = (ev: React.DragEvent, dest?: string) => {
     const dtTypes = ev.dataTransfer.types
-    if (dtTypes.includes('application/x-mfm') || dtTypes.includes('Files')) {
+    if (
+      dtTypes.includes('application/x-mfm') ||
+      dtTypes.includes('Files') ||
+      dtTypes.includes('text/uri-list') ||
+      dragOutPaths().length > 0
+    ) {
       ev.preventDefault()
-      ev.dataTransfer.dropEffect = ev.ctrlKey ? 'copy' : 'move'
+      // The native drag of our own rows advertises only copy/move to the OS, and the platform
+      // refuses a drop whose effect was not advertised (the sidebar hit the same wall with `link`):
+      // ask for `copy` on the wire and let the queue pick move vs copy from Ctrl.
+      ev.dataTransfer.dropEffect = 'copy'
+      dragLog(`over ${dest ?? 'pane'} types=${[...dtTypes].join('|')}`)
+      if (dest && dest !== dropOver) setDropOver(dest)
     }
+  }
+
+  /** Leaves a row only when the pointer really left it (child-to-child moves keep `relatedTarget`). */
+  const leaveDrop = (ev: React.DragEvent, dest: string) => {
+    if (ev.currentTarget.contains(ev.relatedTarget as Node | null)) return
+    if (dropOver === dest) setDropOver(null)
   }
 
   const dropOn = (ev: React.DragEvent, dest: string) => {
     ev.preventDefault()
     ev.stopPropagation()
+    setDropOver(null)
     const raw = ev.dataTransfer.getData('application/x-mfm')
+    dragLog(
+      `drop on ${dest} types=${[...ev.dataTransfer.types].join('|')} custom=${raw.length} files=${ev.dataTransfer.files.length} uri=${ev.dataTransfer.getData('text/uri-list').length} mine=${dragOutPaths().length}`
+    )
     if (raw) {
       try {
         props.onDropInternal(JSON.parse(raw) as string[], dest, ev.ctrlKey)
@@ -637,6 +719,14 @@ export function Pane(props: Props) {
     if (mine.length && ev.dataTransfer.types.includes('Files')) {
       releaseDragOut()
       props.onDropInternal(mine, dest, ev.ctrlKey)
+      return
+    }
+    // A file manager that only puts `text/uri-list` on the drag (KDE/Dolphin, and the OLE drag of
+    // our own rows when Chromium gives no File objects): still a file drop, with absolute paths.
+    if (ev.dataTransfer.types.includes('text/uri-list')) {
+      const listed = pathsOf(ev.dataTransfer)
+      releaseDragOut()
+      if (listed.length) props.onDropInternal(listed, dest, ev.ctrlKey)
     }
   }
 
@@ -668,91 +758,21 @@ export function Pane(props: Props) {
       style={props.style}
       onMouseDown={props.onActivate}
     >
-      {showTabs && (
-      <div className="tabs">
-        {pane.tabs.map((tabPath, i) => {
-          const tabId = pane.tabIds?.[i] ?? ('t_' + i)
-          const pinned = i < pane.pinCount
-          const locked = pane.tabLocks[tabId] === true
-          const title = pane.tabNames[tabPath] || tabPath.split(/[\\/]/).filter(Boolean).pop() || tabPath
-          const tabColor = props.tabColors[tabPath]
-          return (
-            <div
-              key={tabId}
-              className={'tab' + (i === pane.ti ? ' on' : '') + (pinned ? ' pinned' : '')}
-              style={
-                tabColor && i === pane.ti
-                  ? { background: `color-mix(in srgb, ${tabColor} 18%, var(--panel))` }
-                  : undefined
-              }
-              draggable
-              onDragStart={(ev) => {
-                ev.dataTransfer.setData('application/x-mfm-tab', String(i))
-                ev.dataTransfer.effectAllowed = 'move'
-              }}
-              onDragOver={(ev) => {
-                if (ev.dataTransfer.types.includes('application/x-mfm-tab')) ev.preventDefault()
-              }}
-              onDrop={(ev) => {
-                const raw = ev.dataTransfer.getData('application/x-mfm-tab')
-                if (!raw) return
-                ev.preventDefault()
-                ev.stopPropagation()
-                props.onTabMove(Number(raw), i)
-              }}
-              onClick={() => props.onTabPick(i)}
-              onAuxClick={(ev) => {
-                if (ev.button === 1 && props.middleClickClosesTab && !locked) {
-                  ev.preventDefault()
-                  props.onTabClose(i)
-                }
-              }}
-              onContextMenu={(ev) => {
-                ev.preventDefault()
-                ev.stopPropagation()
-                props.onTabMenu(i, ev.clientX, ev.clientY)
-              }}
-              title={tabPath}
-            >
-              {pinned && <PinIcon filled />}
-              {locked && <LockIcon size={11} />}
-              {props.showTabIcons && (
-                <EntryIcon
-                  size={14}
-                  iconSet={props.iconSet}
-                  entry={{
-                    name: tabPath.split(/[\\/]/).filter(Boolean).pop() || tabPath,
-                    path: tabPath,
-                    dir: true,
-                    size: 0,
-                    mtime: 0,
-                    ext: '',
-                    color: props.tabIcons[tabPath]?.color,
-                    icon: props.tabIcons[tabPath]?.icon
-                  }}
-                />
-              )}
-              {tabColor && <span className="tab-dot" style={{ background: tabColor }} />}
-              <span dir="auto">{title}</span>
-              {!pinned && !locked && pane.tabs.length > 1 && (
-                <button
-                  className="x"
-                  title={t(t('بستن تب'))}
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    props.onTabClose(i)
-                  }}
-                >
-                  <XIcon size={11} />
-                </button>
-              )}
-            </div>
-          )
-        })}
-        <button className="tb" title={t(t('تب نو (Ctrl+T)'))} onClick={props.onTabNew}>
-          <PlusIcon size={13} />
-        </button>
-      </div>
+      {showTabs && !props.tabsInSidebar && (
+        <TabStrip
+          pane={pane}
+          active={active}
+          iconSet={props.iconSet}
+          showTabIcons={props.showTabIcons}
+          tabIcons={props.tabIcons}
+          tabColors={props.tabColors}
+          middleClickClosesTab={props.middleClickClosesTab}
+          onTabNew={props.onTabNew}
+          onTabClose={props.onTabClose}
+          onTabPick={props.onTabPick}
+          onTabMenu={props.onTabMenu}
+          onTabMove={props.onTabMove}
+        />
       )}
 
       <div
@@ -786,7 +806,7 @@ export function Pane(props: Props) {
           <RefreshIcon />
         </button>
         {addrEdit === null ? (
-          <div className="crumbs">
+          <div className="crumbs" ref={crumbsRef}>
             {crumbs(cur).map((c) => (
               <span key={c.path} className="crumb-wrap">
                 <button
@@ -797,8 +817,10 @@ export function Pane(props: Props) {
                   onClick={(ev) => {
                     // the second click of a double-click opens the editor instead of navigating again
                     if (ev.detail > 1) return
-                    // clicking the folder we are already in edits the path; a parent crumb navigates
-                    if (c.path === cur) {
+                    // clicking the folder we are already in edits the path; a parent crumb navigates.
+                    // Inside an archive the tab still points at the real folder while the pane shows
+                    // the ZIP, so that click must leave the archive instead of editing the field.
+                    if (c.path === cur && !pane.archive) {
                       startAddrEdit(c.path)
                       return
                     }
@@ -810,6 +832,34 @@ export function Pane(props: Props) {
                 <ChevronLeftIcon size={11} />
               </span>
             ))}
+            {pane.archive && (
+              // the path inside the archive continues the real one; the archive glyph and the
+              // accent colour are what tells a reader where the folder stops and the ZIP starts
+              <span className="crumb-archive">
+                <ArchiveOpenIcon size={11} />
+                <button
+                  className="crumb archive"
+                  dir="auto"
+                  title={pane.archive}
+                  onClick={() => props.onArchiveDir('')}
+                >
+                  {baseName(pane.archive)}
+                </button>
+                {archiveCrumbs.map((c) => (
+                  <span key={c.inner} className="crumb-wrap">
+                    <ChevronLeftIcon size={11} />
+                    <button
+                      className="crumb in-archive"
+                      dir="auto"
+                      title={c.inner}
+                      onClick={() => props.onArchiveDir(c.inner)}
+                    >
+                      {c.name}
+                    </button>
+                  </span>
+                ))}
+              </span>
+            )}
           </div>
         ) : (
           <div className="addr-edit">
@@ -1075,6 +1125,8 @@ export function Pane(props: Props) {
                             'row' +
                             (pane.sel.includes(e.path) ? ' on' : '') +
                             (pinSet.has(e.name) ? ' pinned' : '') +
+                            (e.dir && dropOver === e.path ? ' drop' : '') +
+                            (cutSet.has(e.path) ? ' cut' : '') +
                             (e.hidden ? ' meta-hidden' : '')
                           }
                           style={{
@@ -1084,8 +1136,11 @@ export function Pane(props: Props) {
                           title={e.path}
                           draggable
                           onDragStart={(ev) => startDrag(ev, e.path, e.dir)}
-                          onDragOver={allowDrop}
-                          onDrop={(ev) => dropOn(ev, e.dir ? e.path : cur)}
+                          onDragOver={(ev) => allowDrop(ev, e.dir ? e.path : undefined)}
+                          onDragLeave={(ev) => {
+                            if (e.dir) leaveDrop(ev, e.path)
+                          }}
+                          onDrop={(ev) => dropOn(ev, dropDestFor(e, cur))}
                           onContextMenu={(ev) => menu(ev, e.path)}
                           onClick={(ev) => click(idx, ev)}
                           onDoubleClick={() => props.onOpen(e.path)}
@@ -1120,6 +1175,11 @@ export function Pane(props: Props) {
                               </span>
                             )}
                             <EntryIcon entry={e} iconSet={props.iconSet} size={19} />
+                            {e.encrypted && (
+                              <span className="encmark" title={t('رمزدار')}>
+                                <LockIcon />
+                              </span>
+                            )}
                             {e.cloud && <CloudMark cloud={e.cloud} />}
                             <span dir="auto" className="trunc">{e.name}</span>
                             {props.showSymlink && e.link && (
@@ -1171,6 +1231,8 @@ export function Pane(props: Props) {
                             'compact-row' +
                             (pane.sel.includes(e.path) ? ' on' : '') +
                             (pinSet.has(e.name) ? ' pinned' : '') +
+                            (e.dir && dropOver === e.path ? ' drop' : '') +
+                            (cutSet.has(e.path) ? ' cut' : '') +
                             (e.hidden ? ' meta-hidden' : '')
                           }
                           style={{
@@ -1182,8 +1244,11 @@ export function Pane(props: Props) {
                           title={e.path}
                           draggable
                           onDragStart={(ev) => startDrag(ev, e.path, e.dir)}
-                          onDragOver={allowDrop}
-                          onDrop={(ev) => dropOn(ev, e.dir ? e.path : cur)}
+                          onDragOver={(ev) => allowDrop(ev, e.dir ? e.path : undefined)}
+                          onDragLeave={(ev) => {
+                            if (e.dir) leaveDrop(ev, e.path)
+                          }}
+                          onDrop={(ev) => dropOn(ev, dropDestFor(e, cur))}
                           onContextMenu={(ev) => menu(ev, e.path)}
                           onClick={(ev) => click(idx, ev)}
                           onDoubleClick={() => props.onOpen(e.path)}
@@ -1218,6 +1283,11 @@ export function Pane(props: Props) {
                               </span>
                             )}
                             <EntryIcon entry={e} iconSet={props.iconSet} size={18} />
+                            {e.encrypted && (
+                              <span className="encmark" title={t('رمزدار')}>
+                                <LockIcon />
+                              </span>
+                            )}
                             {e.cloud && <CloudMark cloud={e.cloud} />}
                             <span dir="auto" className="trunc">{e.name}</span>
                             {props.showSymlink && e.link && (
@@ -1257,14 +1327,20 @@ export function Pane(props: Props) {
                       const r = Math.floor(local / cols)
                       const c = local % cols
                       const video = !e.dir && isVideo(e.ext)
-                      const pic = !e.dir && ((isImage(e.ext) && e.size < 8_000_000) || video)
+                      // archive members are not on disk, so `thumb://` cannot read them: flat icons
+                      const pic =
+                        !pane.archive && !e.dir && ((isImage(e.ext) && e.size < 8_000_000) || video)
                       const metaParts = props.gridMeta.map((col) => cell(col, e)).filter(Boolean)
                       return (
                         <div
                           key={e.path}
                           data-path={e.path}
                           className={
-                            'tile' + (pane.sel.includes(e.path) ? ' on' : '') + (e.hidden ? ' meta-hidden' : '')
+                            'tile' +
+                            (pane.sel.includes(e.path) ? ' on' : '') +
+                            (e.dir && dropOver === e.path ? ' drop' : '') +
+                            (cutSet.has(e.path) ? ' cut' : '') +
+                            (e.hidden ? ' meta-hidden' : '')
                           }
                           style={{
                             top: b.top + b.headerH + r * TILE_H,
@@ -1274,8 +1350,11 @@ export function Pane(props: Props) {
                           }}
                           draggable
                           onDragStart={(ev) => startDrag(ev, e.path, e.dir)}
-                          onDragOver={allowDrop}
-                          onDrop={(ev) => dropOn(ev, e.dir ? e.path : cur)}
+                          onDragOver={(ev) => allowDrop(ev, e.dir ? e.path : undefined)}
+                          onDragLeave={(ev) => {
+                            if (e.dir) leaveDrop(ev, e.path)
+                          }}
+                          onDrop={(ev) => dropOn(ev, dropDestFor(e, cur))}
                           onContextMenu={(ev) => menu(ev, e.path)}
                           onClick={(ev) => click(idx, ev)}
                           onDoubleClick={() => props.onOpen(e.path)}
@@ -1336,6 +1415,11 @@ export function Pane(props: Props) {
                             {props.showSymlink && e.link && (
                               <span className="symmark tile-link" title={t('پیوند نمادین')}>
                                 <LinkIcon />
+                              </span>
+                            )}
+                            {e.encrypted && (
+                              <span className="encmark tile-link" title={t('رمزدار')}>
+                                <LockIcon />
                               </span>
                             )}
                           </span>

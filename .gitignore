@@ -7,3 +7,4 @@ src/main/wayland-clip/wayland-clip
 .DS_Store
 *.tsbuildinfo
 .env.local
+resources/zetaoffice/

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { setLang } from './i18n.ts'
 import test from 'node:test'
-import {errText, childPathIn, thumbUrl, audioTargets, baseName, cleanMarkNames, crumbs, dirOf, groupEntries, isAbsolutePath, isIgnoredName, isNavigablePath, isRemotePath, fa, fileUri, fmtDate, fmtSize, groupLabel, joinPath, kindOf, matchCustomCommand, mediaUrl, menuTargets, modeString, navIndex, openAction, opensInEditor, orderEntries, permLevel, permMode, planRename, reorderItem, sortEntries, terminalDir, toJalali, typeLabel, downloadUrl} from './format.ts'
+import {clock, seekTarget, errText, childPathIn, defaultSubtitleTrack, thumbUrl, audioTargets, baseName, cleanMarkNames, codeLanguageOf, crumbs, dirOf, enabledOfficeKind, extOfPath, groupEntries, isAbsolutePath, isEpubName, isIgnoredName, isNavigablePath, isRemotePath, fa, fileUri, fmtDate, fmtSize, groupLabel, joinPath, kindOf, matchCustomCommand, mediaUrl, menuTargets, modeString, navIndex, officeKindOf, openAction, opensInCode, opensInEditor, orderEntries, parsePlaylist, isPlaylistName, archiveBrowseAllowed, archiveStemName, isZipName, normalizePath, permLevel, permMode, planRename, reorderItem, sidewaysMove, sortEntries, terminalDir, toJalali, typeLabel, downloadUrl, archiveChildren, paneEntries} from './format.ts'
 
 type Entry = {
   name: string
@@ -265,6 +265,13 @@ test('navIndex: grid steps a whole row and a whole page', () => {
   assert.equal(navIndex(24, 'pageUp', 30, 10, 3), 0, 'clamped to the first item')
 })
 
+test('sidewaysMove: an RTL grid swaps the horizontal arrows', () => {
+  assert.equal(sidewaysMove('ArrowRight', false), 'right')
+  assert.equal(sidewaysMove('ArrowLeft', false), 'left')
+  assert.equal(sidewaysMove('ArrowRight', true), 'left', 'the first cell sits on the right')
+  assert.equal(sidewaysMove('ArrowLeft', true), 'right')
+})
+
 test('opensInEditor: text and extensionless files, never folders or binaries', () => {
   assert.equal(opensInEditor(e('notes.txt', false, 10, 0, 'txt')), true)
   assert.equal(opensInEditor(e('README', false, 10, 0, '')), true)
@@ -399,23 +406,197 @@ test('matchCustomCommand: matches file extensions and folder patterns accurately
   assert.equal(matchCustomCommand({ pattern: '*' }, '/home/user/myfolder', true), true)
 })
 
-test('openAction: the «Run» preference beats the HTML preview and the built-in editor', () => {
-  // the regression: a document type stayed in the preview pane even with double-click = Run
-  assert.equal(openAction(e('notes.md', false, 10, 0, 'md'), 'open'), 'external')
+test('openAction: a text document opens in the editor, Markdown even under «Run»', () => {
+  // A document type belongs to the built-in editor in every mode; the pane or its own window is the
+  // «open in this window» setting's call, so the action is the same either way.
+  assert.equal(openAction(e('notes.md', false, 10, 0, 'md'), 'open'), 'editorWindow')
+  assert.equal(openAction(e('readme.markdown', false, 10, 0, 'markdown'), 'open'), 'editorWindow')
+  assert.equal(openAction(e('page.mdx', false, 10, 0, 'mdx'), 'open'), 'editorWindow')
+  // «Run» still means the desktop app for the rest of the text types, HTML and code
+  assert.equal(openAction(e('notes.txt', false, 10, 0, 'txt'), 'open'), 'external')
+  assert.equal(openAction(e('LICENSE', false, 10, 0, ''), 'open'), 'external')
   assert.equal(openAction(e('page.html', false, 10, 0, 'html'), 'open'), 'external')
   assert.equal(openAction(e('app.php', false, 10, 0, 'php'), 'open'), 'external')
   // folders always navigate, archives always open the reader, a chosen app always wins
   assert.equal(openAction(e('src', true), 'open'), 'navigate')
   assert.equal(openAction(e('bundle.zip', false, 10, 0, 'zip'), 'open'), 'archive')
   assert.equal(openAction(e('photo.png', false, 10, 0, 'png'), 'open', { hasDefaultApp: true }), 'external')
-  // the other modes keep their specialised behaviour
-  assert.equal(openAction(e('notes.md', false, 10, 0, 'md'), 'preview'), 'preview')
+  assert.equal(openAction(e('notes.md', false, 10, 0, 'md'), 'open', { hasDefaultApp: true }), 'external')
+  // Preview and Gallery keep their specialised behaviour for everything that is not text
   assert.equal(openAction(e('page.html', false, 10, 0, 'html'), 'gallery'), 'preview')
   assert.equal(openAction(e('photo.png', false, 10, 0, 'png'), 'gallery'), 'gallery')
-  assert.equal(openAction(e('notes.md', false, 10, 0, 'md'), 'gallery'), 'editor')
+  assert.equal(openAction(e('photo.png', false, 10, 0, 'png'), 'preview'), 'preview')
+  // every text type in Preview and Gallery is the editor too — Markdown is no special case there
+  assert.equal(openAction(e('notes.md', false, 10, 0, 'md'), 'preview'), 'editorWindow')
+  assert.equal(openAction(e('notes.txt', false, 10, 0, 'txt'), 'preview'), 'editorWindow')
+  assert.equal(openAction(e('notes.md', false, 10, 0, 'md'), 'gallery'), 'editorWindow')
+  assert.equal(openAction(e('notes.txt', false, 10, 0, 'txt'), 'gallery'), 'editorWindow')
+  assert.equal(openAction(e('LICENSE', false, 10, 0, ''), 'gallery'), 'editorWindow')
+  // …and an archive in that same mode is a thing to look inside: the reader, not a preview that
+  // leaves the user one click short of the files (a 17 MB ZIP was the report)
+  assert.equal(openAction(e('bundle.zip', false, 10, 0, 'zip'), 'gallery'), 'archive')
+  assert.equal(openAction(e('bundle.tar.gz', false, 10, 0, 'gz'), 'gallery'), 'archive')
+  // past the browse limit, Gallery is the only mode that still reads it in the preview panel
+  const huge = 200 * 1024 * 1024
+  assert.equal(
+    openAction(e('bundle.zip', false, huge, 0, 'zip'), 'gallery', { archiveZipMaxMB: 100 }),
+    'preview'
+  )
+  // a chosen app and the archive engine being off still win over the gallery mode
+  assert.equal(openAction(e('notes.md', false, 10, 0, 'md'), 'gallery', { hasDefaultApp: true }), 'external')
+  assert.equal(openAction(e('bundle.zip', false, 10, 0, 'zip'), 'gallery', { archive: false }), 'external')
   // a virtual listing (inside an archive) has nothing to read or preview
   assert.equal(openAction(e('notes.md', false, 10, 0, 'md'), 'preview', { virtual: true }), 'preview')
   assert.equal(openAction(e('notes.md', false, 10, 0, 'md'), 'gallery', { virtual: true }), 'external')
+})
+
+test('archive browsing is opt-in and the ZIP size cap only affects double-click', () => {
+  const mb = 1024 * 1024
+  assert.equal(openAction(e('a.zip', false, 10 * mb, 0, 'zip'), 'open', { archive: false }), 'external')
+  assert.equal(
+    openAction(e('a.zip', false, 200 * mb, 0, 'zip'), 'open', { archive: true, archiveZipMaxMB: 100 }),
+    'external'
+  )
+  assert.equal(
+    openAction(e('a.zip', false, 99 * mb, 0, 'zip'), 'open', { archive: true, archiveZipMaxMB: 100 }),
+    'archive'
+  )
+  assert.equal(
+    openAction(e('a.zip', false, 200 * mb, 0, 'zip'), 'open', { archive: true, archiveZipMaxMB: 0 }),
+    'archive',
+    '0 means no limit'
+  )
+  assert.equal(
+    openAction(e('a.tar', false, 200 * mb, 0, 'tar'), 'open', { archive: true, archiveZipMaxMB: 1 }),
+    'archive',
+    'the size cap is for ZIP/CBZ only'
+  )
+  assert.equal(isZipName('a.ZIP'), true)
+  assert.equal(isZipName('a.tar.gz'), false)
+  assert.equal(archiveStemName('a.zip'), 'a')
+  assert.equal(archiveStemName('backup.tar.gz'), 'backup')
+  assert.equal(archiveStemName('x.TGZ'), 'x')
+  assert.equal(archiveStemName('.zip'), 'archive')
+  assert.equal(archiveStemName('plain.txt'), 'plain.txt')
+  assert.equal(archiveBrowseAllowed('a.zip', 100 * mb, 100), true)
+  assert.equal(archiveBrowseAllowed('a.zip', 100 * mb + 1, 100), false)
+  assert.equal(archiveBrowseAllowed('a.tar', 10_000 * mb, 1), true)
+  assert.equal(archiveBrowseAllowed('a.zip', 100 * mb, 0), true)
+})
+
+test('archive folders: a flat member list becomes one level at a time', () => {
+  const a = '/x/SecureVault.zip'
+  const p = (inner: string): Entry => ({
+    // the archive listing names a member by its whole path inside the archive
+    name: inner,
+    path: a + '!' + inner,
+    dir: false,
+    size: 1,
+    mtime: 0,
+    ext: inner.slice(inner.lastIndexOf('.') + 1)
+  })
+  const members: Entry[] = [
+    p('SecureVault/meta.sqlite'),
+    p('SecureVault/files/00/a.enc'),
+    p('SecureVault/files/00/b.enc'),
+    p('SecureVault/files/01/c.enc'),
+    p('SecureVault2/not-mine.txt'),
+    p('top.txt'),
+    // a writer that does store directories explicitly: it keeps its own mtime
+    {
+      name: 'empty',
+      path: a + '!SecureVault/empty',
+      dir: true,
+      size: 0,
+      mtime: 1234,
+      ext: ''
+    }
+  ]
+  const root = archiveChildren(members, a, '').map((x) => [x.name, x.dir] as const)
+  assert.deepEqual(root.sort(), [
+    ['SecureVault', true],
+    ['SecureVault2', true],
+    ['top.txt', false]
+  ])
+  // a folder with no directory entry of its own still gets a row, dated by what is under it
+  const files: Entry[] = [
+    { ...p('SecureVault/files/00/a.enc'), mtime: 500 },
+    { ...p('SecureVault/files/00/b.enc'), mtime: 900 }
+  ]
+  const inside = archiveChildren(files, a, 'SecureVault')
+  assert.deepEqual(
+    inside.map((x) => [x.name, x.dir, x.path]),
+    [['files', true, a + '!SecureVault/files']]
+  )
+  assert.equal(inside[0].mtime, 900, 'a synthesised folder carries the newest date under it')
+  // a row never repeats the folder it is in: the member path stays on `path`, not on `name`
+  assert.deepEqual(
+    archiveChildren(members, a, 'SecureVault')
+      .map((x) => x.name)
+      .sort(),
+    ['empty', 'files', 'meta.sqlite']
+  )
+  // the deepest level shows the files themselves and nothing from a sibling
+  const leaf = archiveChildren(members, a, 'SecureVault/files/00').map((x) => x.name).sort()
+  assert.deepEqual(leaf, ['a.enc', 'b.enc'])
+  // the explicit directory entry wins over a synthesised one
+  const withEmpty = archiveChildren(members, a, 'SecureVault').find((x) => x.name === 'empty')
+  assert.equal(withEmpty?.mtime, 1234)
+  // a prefix never leaks across archives with a similar name, and an empty folder is empty
+  assert.equal(archiveChildren(members, a, 'SecureVault/files/02').length, 0)
+})
+
+test('paneEntries: an archive view is narrowed to the open folder', () => {
+  const archive = '/x/a.zip'
+  const entries: Entry[] = [
+    { name: 'e.txt', path: archive + '!d/e.txt', dir: false, size: 1, mtime: 0, ext: 'txt' }
+  ]
+  const base = { virtual: { kind: 'archive' }, results: entries, listing: null, archive, archiveDir: '' }
+  assert.deepEqual(
+    paneEntries(base).map((x) => x.name),
+    ['d']
+  )
+  assert.deepEqual(
+    paneEntries({ ...base, archiveDir: 'd' }).map((x) => x.name),
+    ['e.txt']
+  )
+  // a flat view keeps the whole list
+  assert.equal(paneEntries({ ...base, virtual: { kind: 'flat' }, archiveDir: 'd' }).length, 1)
+  // an ordinary folder ignores the archive fields entirely
+  const listing = { entries: [{ name: 'f', path: '/f', dir: false, size: 0, mtime: 0, ext: '' }] }
+  assert.equal(paneEntries({ virtual: null, results: null, listing, archive: null }).length, 1)
+})
+
+test('parsePlaylist reads local tracks and skips the rest', () => {
+  const text = [
+    '#EXTM3U',
+    '#EXTINF:123,Artist - Title',
+    'a.mp3',
+    '',
+    '../b.mp3',
+    '/abs/c.mp3',
+    'http://example.com/stream.mp3',
+    'a.mp3',
+    'C:\\music\\d.mp3'
+  ].join('\r\n')
+  assert.deepEqual(parsePlaylist(text, '/home/u/pl'), [
+    '/home/u/pl/a.mp3',
+    '/home/u/b.mp3',
+    '/abs/c.mp3',
+    'C:\\music\\d.mp3'
+  ])
+  assert.equal(isPlaylistName('x.M3U8'), true)
+  assert.equal(isPlaylistName('x.m3u8.bak'), false)
+  assert.equal(normalizePath('/a/b/../c'), '/a/c')
+  assert.equal(normalizePath('/a//b/./c'), '/a/b/c')
+})
+
+test('openAction sends a playlist to the player only when the module is on', () => {
+  const pl = e('list.m3u8', false, 100, 0, 'm3u8')
+  assert.equal(openAction(pl, 'open', { playlist: true }), 'playlist')
+  assert.equal(openAction(pl, 'open', { playlist: true, hasDefaultApp: true }), 'playlist')
+  assert.equal(openAction(pl, 'open', { playlist: true, virtual: true }), 'external')
+  assert.equal(openAction(pl, 'open'), 'external')
 })
 
 test('terminalDir: a folder is itself, a file is its folder, an archive means the real parent', () => {
@@ -425,7 +606,9 @@ test('terminalDir: a folder is itself, a file is its folder, an archive means th
   assert.equal(terminalDir('/data/deep/x.log', false, null, '/home/me'), '/data/deep')
   // inside an archive the entry path is not a real directory
   assert.equal(terminalDir('/data/set.zip/inner/a.txt', false, '/data/set.zip', '/data/set.zip'), '/data')
-  assert.equal(terminalDir(null, false, null, '/home/me'), '/home')
+  // right-click on the empty area (no target) is the tab's own folder, never its parent
+  assert.equal(terminalDir(null, false, null, '/home/me'), '/home/me')
+  assert.equal(terminalDir(null, false, '/data/set.zip', '/data/set.zip'), '/data')
 })
 
 
@@ -603,4 +786,78 @@ test('coming out of a folder selects it in the parent listing', () => {
   assert.equal(childPathIn('', '/a/b'), null)
   assert.equal(childPathIn('C:\\a\\b', 'C:\\a\\b\\c'), 'C:\\a\\b\\c')
   assert.equal(childPathIn('C:\\a\\b', 'D:\\x'), null)
+})
+
+test('clock and seekTarget', () => {
+  assert.equal(clock(0), '00:00')
+  assert.equal(clock(75.9), '01:15')
+  assert.equal(clock(3725), '1:02:05')
+  assert.equal(clock(Number.NaN), '00:00')
+  assert.equal(seekTarget(-5, 300), 0)
+  assert.equal(seekTarget(999, 300), 300)
+  assert.equal(seekTarget(42, Number.NaN), 0)
+})
+
+test('the right subtitle track starts on its own', () => {
+  assert.equal(defaultSubtitleTrack([]), 0)
+  assert.equal(defaultSubtitleTrack([{ label: 'EN', lang: 'en' }]), 1)
+  assert.equal(defaultSubtitleTrack([{ label: 'EN', lang: 'en' }, { label: 'FA', lang: 'fa' }]), 2)
+  assert.equal(defaultSubtitleTrack([{ label: 'ZarFilm', lang: 'per' }, { label: 'EN', lang: 'en' }]), 1)
+  assert.equal(defaultSubtitleTrack([{ label: 'Persian', lang: '' }, { label: 'EN', lang: 'en' }]), 1)
+  assert.equal(defaultSubtitleTrack([{ label: 'EN', lang: 'en' }, { label: 'DE', lang: 'de' }]), 0)
+})
+
+test('officeKindOf: only the embedded editors, never a lookalike', () => {
+  assert.equal(officeKindOf('docx'), 'docx')
+  assert.equal(officeKindOf('PPTX'), 'pptx')
+  assert.equal(officeKindOf('xlsx'), 'xlsx')
+  assert.equal(officeKindOf('odt'), 'odf')
+  assert.equal(officeKindOf('ODS'), 'odf')
+  assert.equal(officeKindOf('odp'), 'odf')
+  assert.equal(officeKindOf('csv'), 'csv')
+  assert.equal(officeKindOf('TSV'), 'csv')
+  assert.equal(officeKindOf('doc'), null)
+  assert.equal(officeKindOf(''), null)
+})
+
+test('enabledOfficeKind: gates each engine by its own toggle', () => {
+  assert.equal(enabledOfficeKind('docx', { office: true, odf: false, csv: false }), 'docx')
+  assert.equal(enabledOfficeKind('odt', { office: true, odf: false, csv: false }), null)
+  assert.equal(enabledOfficeKind('odt', { office: false, odf: true, csv: false }), 'odf')
+  assert.equal(enabledOfficeKind('csv', { office: true, odf: true, csv: false }), null)
+  assert.equal(enabledOfficeKind('csv', { office: false, odf: false, csv: true }), 'csv')
+})
+
+test('extOfPath follows the last dot, not the first one in a folder', () => {
+  assert.equal(extOfPath('/tmp/report.final.docx'), 'docx')
+  assert.equal(extOfPath('C:\\docs\\a.b\\deck.PPTX'), 'pptx')
+  assert.equal(extOfPath('/tmp/README'), '')
+  assert.equal(extOfPath('/tmp/.hidden'), '')
+})
+
+test('codeLanguageOf: the programming files Monaco edits, and only those', () => {
+  assert.equal(codeLanguageOf('/src/app.tsx'), 'typescript')
+  assert.equal(codeLanguageOf('C:\\work\\main.CPP'), 'cpp')
+  assert.equal(codeLanguageOf('script.PY'), 'python')
+  assert.equal(codeLanguageOf('/etc/hosts.json'), 'json')
+  assert.equal(codeLanguageOf('/proj/Cargo.toml'), 'ini')
+  assert.equal(codeLanguageOf('/x/Dockerfile'), 'dockerfile')
+  assert.equal(codeLanguageOf('/x/notes.md'), null)
+  assert.equal(codeLanguageOf('/x/photo.gif'), null)
+  assert.equal(codeLanguageOf('/x/README'), null)
+  assert.equal(opensInCode(e('data.json', false, 2, 0, 'json')), true)
+  assert.equal(opensInCode(e('folder.ts', true, 0, 0, 'ts')), false)
+})
+
+test('opensInCode: a component file is code, its folder is not', () => {
+  assert.equal(opensInCode({ dir: false, name: 'Pane.tsx' }), true)
+  assert.equal(opensInCode({ dir: true, name: 'Pane.tsx' }), false)
+  assert.equal(opensInCode({ dir: false, name: 'notes.txt' }), false)
+})
+
+test('isEpubName: only the .epub suffix, case-insensitive', () => {
+  assert.equal(isEpubName('book.epub'), true)
+  assert.equal(isEpubName('Book.KEPUB.EPUB'), true)
+  assert.equal(isEpubName('book.epub.bak'), false)
+  assert.equal(isEpubName('epub'), false)
 })

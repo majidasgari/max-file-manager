@@ -30,10 +30,86 @@ export function revealFile(p: string): { ok: true } | { error: string } {
 let dragIcon: Electron.NativeImage | null = null
 
 /**
+ * Hands a Windows *shell namespace* target back to Explorer.
+ *
+ * «::{CLSID}» (Control Panel, This PC, the Recycle Bin, a packaged app's folder) has no
+ * file-system path behind it, so the panes cannot list it. It is not opened with
+ * `shell.openPath`/`ShellExecute` either: while this app owns the folder verb that call comes
+ * straight back here (see `openTarget`). `explorer.exe <target>` is the one route the shell
+ * resolves for itself, so the Control Panel really opens in the Control Panel.
+ */
+export function openShellNamespace(target: string): { ok: true } | { error: string } {
+  if (process.platform !== 'win32') return { error: 'windows only' }
+  const t = String(target ?? '').trim()
+  if (!/^(?:::|shell:)/i.test(t)) return { error: 'مسیر نامعتبر' }
+  try {
+    // `/n,` is the form Explorer reads as a real navigation: a bare `explorer.exe ::{CLSID}` opens a
+    // window that never shows (measured: six hidden «Control Panel» windows in explorer.exe and no
+    // visible one), while `/n,::{CLSID}` gives exactly one visible window.
+    const child = spawn('explorer.exe', [`/n,${t}`], { detached: true, stdio: 'ignore' })
+    child.on('error', () => {})
+    child.unref()
+    return { ok: true }
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e) }
+  }
+}
+
+/** The Control Panel's own CLSID: what a «Control Panel» link hands over on Windows. */
+export const WINDOWS_CONTROL_PANEL = '::{26EE0668-A00A-44D7-9371-BEB064C98683}'
+
+/** The desktop's own settings app, in the order a KDE/GNOME/… session would ship it. */
+const LINUX_SETTINGS = [
+  'systemsettings',
+  'systemsettings6',
+  'systemsettings5',
+  'gnome-control-center',
+  'xfce4-settings-manager',
+  'mate-control-center',
+  'cinnamon-settings',
+  'lxqt-config',
+  'cosmic-settings'
+]
+
+/** The command that opens this desktop's settings, or null when we cannot find one. */
+export function systemSettingsCommand(): string | null {
+  if (process.platform !== 'linux') return null
+  return LINUX_SETTINGS.find((bin) => hasBin(bin)) ?? null
+}
+
+/**
+ * The header's «system settings» link: Control Panel on Windows, System Settings on KDE, and the
+ * macOS Settings app. The app's own sheet stays a separate button; this one never opens our UI.
+ */
+export function openSystemSettings(): { ok: true } | { error: string } {
+  if (process.platform === 'win32') return openShellNamespace(WINDOWS_CONTROL_PANEL)
+  if (process.platform === 'darwin') {
+    try {
+      const child = spawn('open', ['-b', 'com.apple.systempreferences'], { detached: true, stdio: 'ignore' })
+      child.on('error', () => {})
+      child.unref()
+      return { ok: true }
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : String(e) }
+    }
+  }
+  const cmd = systemSettingsCommand()
+  if (!cmd) return { error: 'برنامهٔ تنظیمات سیستم پیدا نشد' }
+  try {
+    const child = spawn(cmd, [], { detached: true, stdio: 'ignore' })
+    child.on('error', () => {})
+    child.unref()
+    return { ok: true }
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e) }
+  }
+}
+
+/**
  * Starts a real OS drag so the file can be dropped into Dolphin, a chat window, an upload field…
  * Called from `ipcRenderer.send` during `dragstart`.
  */
-export async function startFileDrag(wc: WebContents, files: string[]): Promise<{ ok: true } | { error: string }> {
+export function startFileDrag(wc: WebContents, files: string[]): { ok: true } | { error: string } {
   if (wc.isDestroyed()) return { error: 'پنجره بسته شده' }
   const list = files.filter((f) => path.isAbsolute(f))
   if (!list.length) return { error: 'مسیر نامعتبر' }

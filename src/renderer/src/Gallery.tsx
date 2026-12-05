@@ -42,6 +42,8 @@ type Props = {
   /** remembered across opens, like every other viewing preference */
   infoOpen: boolean
   onInfoToggle(open: boolean): void
+  /** the gallery is in this window, not a window of its own: the header needs a way back */
+  back?: boolean
 }
 
 export type ImageFormat = 'png' | 'jpeg' | 'webp'
@@ -72,6 +74,7 @@ export function Gallery({
   titlebarSide,
   infoOpen,
   onInfoToggle,
+  back = false,
   onClose,
   onFullscreen,
   onSaved,
@@ -510,6 +513,11 @@ export function Gallery({
   return (
     <div className="gallery" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="gallery-head">
+        {back && (
+          <button className="tb" title={t('بازگشت به فهرست')} onClick={onClose}>
+            <ChevronRightIcon />
+          </button>
+        )}
         <span className="gallery-name" dir="auto">
           {cur?.name ?? ''}
         </span>

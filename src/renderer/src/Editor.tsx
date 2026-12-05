@@ -1,11 +1,12 @@
 import { t } from './i18n.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from './api'
-import { baseName, fmtDate } from './format'
+import { baseName, dirOf, fmtDate } from './format'
 import { highlightCode, langFor } from './highlight'
 import { renderMarkdown } from './md'
 import { dirOfText } from './direction'
-import { ConfirmIcon, XIcon } from './Icons'
+import { ChevronRightIcon, ConfirmIcon, DocIcon, RenameIcon, XIcon } from './Icons'
+import { PdfPreview } from './PdfPreview'
 import { createVisualEditor, type VisualEditor } from './visual'
 
 type Props = {
@@ -13,6 +14,11 @@ type Props = {
   theme: 'dark' | 'light'
   /** sit in the preview slot instead of covering the window */
   docked?: boolean
+  /**
+   * The narrow side panel only *reads* Markdown (renderer + «ویرایش»); every other home of the
+   * editor — the in-pane dock, the maximized view and its own window — edits it.
+   */
+  readMarkdown?: boolean
   onToggleMax?(): void
   /** the standalone window already has caption buttons */
   hideClose?: boolean
@@ -20,6 +26,9 @@ type Props = {
   onNote(msg: string): void
   /** the file changed on disk, so the pane behind the editor reloads */
   onSaved(): void
+  /** share of the split taken by the PDF half (0.25–0.8) */
+  pdfSplit?: number
+  onPdfSplit?(share: number): void
 }
 
 const MD = /\.(md|markdown|mdx)$/i
@@ -28,11 +37,14 @@ export function Editor({
   path,
   theme,
   docked = false,
+  readMarkdown = false,
   onToggleMax,
   hideClose = false,
   onClose,
   onNote,
-  onSaved
+  onSaved,
+  pdfSplit = 0.5,
+  onPdfSplit
 }: Props) {
   const [text, setText] = useState<string | null>(null)
   const [saved, setSaved] = useState('')
@@ -40,6 +52,9 @@ export function Editor({
   const [busy, setBusy] = useState(false)
   const [wrap, setWrap] = useState(true)
   const [split, setSplit] = useState(true)
+  /** what the right half shows while split is on: the rendered markdown, or the built PDF */
+  const [side, setSide] = useState<'md' | 'pdf'>('md')
+  const [pdfBytes, setPdfBytes] = useState<Uint8Array | null>(null)
   const [fontSize, setFontSize] = useState(12.5)
   /** markdown opens in the visual (WYSIWYG) surface; source stays one click away */
   const [mode, setMode] = useState<'visual' | 'source'>('visual')
@@ -133,9 +148,14 @@ export function Editor({
     const el = visualRoot.current
     if (!el) return
     let dead = false
-    void createVisualEditor(el, text, (md) => {
-      if (!dead) setText(md)
-    }).then((v) => {
+    void createVisualEditor(
+      el,
+      text,
+      (md) => {
+        if (!dead) setText(md)
+      },
+      dirOf(path)
+    ).then((v) => {
       if (dead) {
         v.destroy()
         return
@@ -175,22 +195,77 @@ export function Editor({
     void api.drafts.clear(path)
     onNote(`${baseName(path)} ذخیره شد`)
     onSaved()
+    // the split PDF is built on save, and the same page updates in place
+    if (isMd && split && side === 'pdf') {
+      const r = await buildPdf(pdfBody(text))
+      if ('error' in r) onNote(`PDF ساخته نشد — ${r.error}`)
+      else onSaved()
+    }
+  }
+
+  /** The PDF the markdown editor builds: the same file the PDF button writes. */
+  const pdfOut = path.replace(/\.[^./\\]+$/, '') + '.pdf'
+
+  const buildPdf = async (body: string): Promise<{ ok: true; path: string } | { error: string }> => {
+    // paper is light: a dark PDF is unreadable when printed or previewed
+    const r = await api.htmlToPdf(body, pdfOut, 'light')
+    if ('error' in r) return { error: r.error }
+    const read = await api.pdf.read(r.path)
+    if ('bytes' in read) setPdfBytes(read.bytes)
+    return { ok: true, path: r.path }
+  }
+
+  const pdfBody = (value: string) =>
+    isMd
+      ? renderMarkdown(value, dirOf(path))
+      : `<pre dir="ltr" style="white-space:pre-wrap;unicode-bidi:plaintext;text-align:start">${value.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</pre>`
+
+  /** Drag the seam: the PDF half keeps the share the user last chose. */
+  const startPdfResize = (ev: React.PointerEvent) => {
+    ev.preventDefault()
+    const body = ev.currentTarget.parentElement
+    if (!body) return
+    const rect = body.getBoundingClientRect()
+    const rtl = document.documentElement.dir === 'rtl'
+    const move = (e: PointerEvent) => {
+      const share = rtl ? (e.clientX - rect.left) / rect.width : (rect.right - e.clientX) / rect.width
+      onPdfSplit?.(Math.min(0.8, Math.max(0.25, share)))
+    }
+    const up = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
   }
 
   const toPdf = async () => {
     if (text === null || busy) return
     setBusy(true)
     onNote(t('در حال ساخت PDF…'))
-    const body = isMd
-      ? renderMarkdown(text)
-      : `<pre dir="ltr" style="white-space:pre-wrap;unicode-bidi:plaintext;text-align:start">${text.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</pre>`
-    const out = path.replace(/\.[^./\\]+$/, '') + '.pdf'
-    // paper is light: a dark PDF is unreadable when printed or previewed
-    const r = await api.htmlToPdf(body, out, 'light')
+    const r = await buildPdf(pdfBody(text))
     setBusy(false)
     onNote('error' in r ? `PDF ساخته نشد — ${r.error}` : `PDF ساخته شد: ${baseName(r.path)}`)
-    if (!('error' in r)) onSaved()
+    if (!('error' in r)) {
+      setSide('pdf')
+      setSplit(true)
+      onSaved()
+    }
   }
+
+  // another file must not show the previous PDF while its own is being built
+  useEffect(() => {
+    setPdfBytes(null)
+  }, [path])
+
+  // the PDF half is built when it appears; edits rebuild it on save, never on every keystroke
+  useEffect(() => {
+    if (!isMd || !split || side !== 'pdf' || text === null) return
+    void buildPdf(pdfBody(text)).then((r) => {
+      if ('error' in r) onNote(`PDF ساخته نشد — ${r.error}`)
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [split, side, rich, isMd])
 
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
@@ -225,8 +300,51 @@ export function Editor({
     () => highlightCode(value, lang) + '\n',
     [value, lang]
   )
-  const rendered = useMemo(() => (isMd ? renderMarkdown(value) : ''), [isMd, value])
+  const rendered = useMemo(
+    () => (isMd ? renderMarkdown(value, dirOf(path)) : ''),
+    [isMd, value, path]
+  )
   const dir = isMd ? dirOfText(value) : 'ltr'
+  const showPdfPane = isMd && split && side === 'pdf'
+  const showMdPane = isMd && !rich && split && side !== 'pdf'
+
+  // In the side preview a markdown file is *read*, not edited: a viewer and one Edit button.
+  // The pane dock, the maximized view and the standalone window keep the full editor (split PDF).
+  if (readMarkdown && isMd) {
+    return (
+      <div className="ed-shell docked ed-viewer">
+        <header className="ed-head">
+          {docked && !hideClose && (
+            <button className="tb" title={t('بازگشت به فهرست')} onClick={onClose}>
+              <ChevronRightIcon />
+            </button>
+          )}
+          <span className="ed-name" dir="auto" title={path}>
+            {baseName(path)}
+          </span>
+          <span className="ed-lang">markdown</span>
+          <span className="spacer" />
+          {onToggleMax && (
+            <button className="btn" title={t('ویرایش')} onClick={onToggleMax}>
+              <RenameIcon />
+              <span>{t('ویرایش')}</span>
+            </button>
+          )}
+        </header>
+        {err ? (
+          <div className="ed-err">{err}</div>
+        ) : text === null ? (
+          <div className="preview-empty">{t('در حال خواندن…')}</div>
+        ) : (
+          <div
+            className="ed-md md-body ed-viewer-body"
+            dir="auto"
+            dangerouslySetInnerHTML={{ __html: rendered }}
+          />
+        )}
+      </div>
+    )
+  }
 
   return (
     <div className={'ed-shell' + (docked ? ' docked' : '')}>
@@ -262,6 +380,11 @@ export function Editor({
         </div>
       )}
       <header className="ed-head">
+        {docked && !hideClose && (
+          <button className="tb" title={t('بازگشت به فهرست')} onClick={onClose}>
+            <ChevronRightIcon />
+          </button>
+        )}
         <span className="ed-name" dir="auto" title={path}>
           {baseName(path)}
         </span>
@@ -307,6 +430,19 @@ export function Editor({
             PDF
           </button>
         )}
+        {isMd && (
+          <button
+            className={'tb' + (split && side === 'pdf' ? ' on' : '')}
+            title={t('PDF در کنار متن')}
+            disabled={busy}
+            onClick={() => {
+              setSplit(true)
+              setSide((s) => (s === 'pdf' ? 'md' : 'pdf'))
+            }}
+          >
+            <DocIcon size={13} />
+          </button>
+        )}
         <button className="btn" title={t(t('ذخیره (Ctrl+S)'))} onClick={() => void save()} disabled={busy || !dirty}>
           <ConfirmIcon />
           <span>{t(t('ذخیره'))}</span>
@@ -320,7 +456,7 @@ export function Editor({
             {docked ? '⛶' : '❐'}
           </button>
         )}
-        {!hideClose && (
+        {!hideClose && !docked && (
           <button className="tb" title={t(t('بستن (Esc)'))} onClick={onClose}>
             <XIcon size={12} />
           </button>
@@ -330,7 +466,13 @@ export function Editor({
       {err ? (
         <div className="ed-err">{err}</div>
       ) : (
-        <div className={'ed-body' + (isMd && !rich && split ? ' split' : '')}>
+        <div
+          className={
+            'ed-body' +
+            (showPdfPane || showMdPane ? ' split' : '') +
+            (showPdfPane ? ' pdf-split' : '')
+          }
+        >
           {rich ? (
             <div className="ed-visual" ref={visualRoot} data-ready={visualReady} />
           ) : (
@@ -361,7 +503,26 @@ export function Editor({
             </div>
           </div>
           )}
-          {isMd && !rich && split && (
+          {showPdfPane && (
+            <>
+              <div
+                className="vsplit ed-vsplit"
+                role="separator"
+                aria-orientation="vertical"
+                title={t('تغییر عرض PDF')}
+                onPointerDown={startPdfResize}
+                onDoubleClick={() => onPdfSplit?.(0.5)}
+              />
+              <PdfPreview
+                className="ed-pdf"
+                path={pdfOut}
+                bytes={pdfBytes}
+                readOnly
+                style={{ flex: `0 0 ${Math.round(pdfSplit * 100)}%`, minWidth: 220 }}
+              />
+            </>
+          )}
+          {showMdPane && (
             <div className="ed-md md-body" dir="auto" dangerouslySetInnerHTML={{ __html: rendered }} />
           )}
         </div>

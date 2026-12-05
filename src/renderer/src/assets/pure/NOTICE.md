@@ -17,7 +17,7 @@ where the theme is not installed.
 ## License
 
 The Pure icon theme is licensed under the **GNU General Public License v3.0**
-(see `LICENSE` next to this file). The rest of Max File Manager remains MIT;
+(see `LICENSE` next to this file). The rest of Max. File Manager remains MIT;
 these SVG assets are an aggregate work under their own license.
 
 Upstream author: mjkim0727 and contributors.

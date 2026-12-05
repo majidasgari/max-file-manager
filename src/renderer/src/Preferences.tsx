@@ -1,5 +1,5 @@
 import { t } from './i18n.ts'
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { api, type SearchProgress } from './api'
 import {
   COLUMNS,
@@ -12,6 +12,7 @@ import {
   type CustomCommand,
   type Prefs
 } from './prefs'
+import { conflictOf, type ConflictPolicy } from '../../shared/conflict.ts'
 import { fa, isAbsolutePath } from './format'
 import { SettingsIcon, XIcon } from './Icons'
 import { AgentsPage } from './AgentsPage'
@@ -19,6 +20,8 @@ import { CloudPage } from './CloudPage'
 import { COMMANDS, COMMAND_BY_ID, DEFAULT_SHORTCUTS, GROUP_ORDER, groupLabelOf, labelOf, type CommandGroup } from './commands'
 import { accelFromEvent, findConflicts, formatAccel } from './keys'
 import { COLOR_THEMES } from './themes'
+import { BUNDLED_FONTS } from '../../shared/fonts.ts'
+import { getUserFonts, importUserFonts, refreshUserFonts, removeUserFont, type UserFont } from './fonts'
 
 const FONT_SUGGESTIONS = [
   'Vazirmatn',
@@ -49,6 +52,7 @@ type Page =
   | 'filetypes'
   | 'defaultApps'
   | 'archive'
+  | 'media'
   | 'transfer'
   | 'cloud'
   | 'operations'
@@ -58,22 +62,26 @@ type Page =
 /** Persian stays the key here; the nav translates at render so a language switch applies at once. */
 const PAGES: { id: Page; label: string }[] = [
   { id: 'appearance', label: 'ظاهر و رنگ' },
+  { id: 'layout', label: 'پنجره و چیدمان' },
   { id: 'display', label: 'نمایش فایل‌ها' },
   { id: 'columns', label: 'ستون‌ها' },
   { id: 'toolbar', label: 'نوار ابزار' },
   { id: 'keys', label: 'کلید میان‌بر' },
-  { id: 'layout', label: 'پنجره و چیدمان' },
   { id: 'agents', label: 'ایجنت‌ها (MCP)' },
   { id: 'search', label: 'جست‌وجو' },
   { id: 'filetypes', label: 'انواع فایل' },
   { id: 'defaultApps', label: 'برنامه‌های پیش‌فرض' },
-  { id: 'archive', label: 'بایگانی و گالری' },
+  { id: 'archive', label: 'بایگانی' },
+  { id: 'media', label: 'ویرایشگرهای توکار و رسانه' },
   { id: 'transfer', label: 'انتقال' },
   { id: 'cloud', label: 'ابرها' },
   { id: 'operations', label: 'عملیات فایل' },
   { id: 'launch', label: 'راه‌اندازی' },
   { id: 'advanced', label: 'پیشرفته' }
 ]
+
+/** Every settings tab keeps its own scroll offset for the life of the window. */
+const PAGE_SCROLL = new Map<Page, number>()
 
 type Props = {
   prefs: Prefs
@@ -88,6 +96,8 @@ type Props = {
   /** a cloud run touched local files: the caller reloads the visible panes */
   onCloudChanged(): void
   onChange(patch: Partial<Prefs>): void
+  /** the About sheet lives in the app, this only asks for it */
+  onAbout(): void
   onClose(): void
 }
 
@@ -100,6 +110,7 @@ export function Preferences({
   onOpenFolder,
   onCloudChanged,
   onChange,
+  onAbout,
   onClose
 }: Props) {
   const [extInput, setExtInput] = useState('')
@@ -109,6 +120,18 @@ export function Preferences({
   const [osDefault, setOsDefault] = useState('')
   const [newRoot, setNewRoot] = useState('')
   const [page, setPage] = useState<Page>(openPage ?? 'appearance')
+  const bodyRef = useRef<HTMLElement | null>(null)
+  const switchPage = (next: Page) => {
+    if (next === page) return
+    const body = bodyRef.current
+    if (body) PAGE_SCROLL.set(page, body.scrollTop)
+    setPage(next)
+  }
+  // Restore after the new tab is in the DOM; a tab never visited starts at the top.
+  useLayoutEffect(() => {
+    const body = bodyRef.current
+    if (body) body.scrollTop = PAGE_SCROLL.get(page) ?? 0
+  }, [page])
   const [capturing, setCapturing] = useState<string | null>(null)
   const [isDefault, setIsDefault] = useState<boolean | null>(null)
   const [settingDefault, setSettingDefault] = useState(false)
@@ -122,6 +145,26 @@ export function Preferences({
   const [cmdPattern, setCmdPattern] = useState('')
   const [cmdType, setCmdType] = useState<'ext' | 'folder'>('ext')
   const [cmdLine, setCmdLine] = useState('')
+  const [userFonts, setUserFonts] = useState<UserFont[]>(getUserFonts())
+  // hovering a chip previews it in the sample below without touching the stored preference
+  const [hoverFont, setHoverFont] = useState('')
+
+  // imported fonts live in userData; the list is refreshed here because a viewer window may add one
+  useEffect(() => {
+    void refreshUserFonts().then(setUserFonts)
+  }, [])
+
+  const addFonts = async () => {
+    const added = await importUserFonts()
+    setUserFonts(getUserFonts())
+    if (added[0]) onChange({ fontFamily: added[0].family })
+  }
+
+  const dropFont = async (f: UserFont) => {
+    if (!(await removeUserFont(f.id))) return
+    setUserFonts(getUserFonts())
+    if (prefs.fontFamily.trim() === f.family) onChange({ fontFamily: '' })
+  }
 
   const handleSaveCmd = () => {
     const label = cmdLabel.trim()
@@ -175,6 +218,25 @@ export function Preferences({
       setCmdLine('')
     }
   }
+
+  const [zetaStatus, setZetaStatus] = useState<{
+    installed: boolean
+    downloading: boolean
+    progress: number
+    total: number
+    error: string
+  } | null>(null)
+
+  useEffect(() => {
+    if (page !== 'media') return
+    let live = true
+    void api.office.zetaStatus().then((s) => live && setZetaStatus(s))
+    const off = api.office.onZetaStatus((s) => live && setZetaStatus(s))
+    return () => {
+      live = false
+      off()
+    }
+  }, [page])
 
   // the index page shows the live run, so «is it indexing?» is answerable without guessing
   useEffect(() => {
@@ -358,18 +420,20 @@ export function Preferences({
             <button
               key={p.id}
               className={'prefs-tab' + (page === p.id ? ' on' : '')}
-              onClick={() => setPage(p.id)}
+              onClick={() => switchPage(p.id)}
             >
               {t(p.label)}
             </button>
           ))}
           <span className="spacer" />
+          <button className="prefs-tab" onClick={onAbout}>{t('دربارهٔ مکس')}</button>
           <button className="prefs-tab" onClick={onClose}>{t('بستن')}</button>
         </nav>
 
-        <section className="prefs-body">
+        <section className="prefs-body" ref={bodyRef}>
           {page === 'appearance' && (
             <>
+              <div className="pref-group">{t('زبان و ظاهر')}</div>
               {row(
                 t('زبان'),
                 t('فوراً اعمال می‌شود؛ کل رابط و جهت چیدمان هم عوض می‌شود'),
@@ -418,8 +482,23 @@ export function Preferences({
                 </div>
               )}
               {row(
+                t('تفاوت رنگ ناحیهٔ فایل‌ها با هدر'),
+                t('۰ = تفاوت امروز، ۳ = ناحیهٔ فایل‌ها دقیقاً هم‌رنگ هدر'),
+                seg(
+                  prefs.contentTone,
+                  [
+                    { v: 0, label: fa(0) },
+                    { v: 1, label: fa(1) },
+                    { v: 2, label: fa(2) },
+                    { v: 3, label: fa(3) }
+                  ],
+                  'contentTone'
+                )
+              )}
+              <div className="pref-group">{t('فونت رابط')}</div>
+              {row(
                 t('فونت رابط کاربری'),
-                t('نام فونت نصب‌شده؛ خالی = وزیرمتن'),
+                t('نام هر فونت نصب‌شده، یا یکی از فونت‌های زیر'),
                 <div className="font-row">
                   <input
                     className="pref-input"
@@ -436,12 +515,88 @@ export function Preferences({
                     {FONT_SUGGESTIONS.map((f) => (
                       <option key={f} value={f} />
                     ))}
+                    {userFonts.map((f) => (
+                      <option key={f.id} value={f.family} />
+                    ))}
                   </datalist>
                 </div>
               )}
-              <div className="font-preview" dir="auto" style={{ fontFamily: fontStack(prefs.fontFamily) }}>
-                {t('نمونهٔ متن')} · Aa 0123
+              <div className="font-grid">
+                {BUNDLED_FONTS.map((f) => (
+                  <button
+                    key={f.id}
+                    className={'font-chip' + ((prefs.fontFamily.trim() || 'Vazirmatn') === f.family ? ' on' : '')}
+                    style={{ fontFamily: `${fontStack(f.family)}` }}
+                    onClick={() => onChange({ fontFamily: f.family })}
+                    onMouseEnter={() => setHoverFont(f.family)}
+                    onMouseLeave={() => setHoverFont('')}
+                    onFocus={() => setHoverFont(f.family)}
+                    onBlur={() => setHoverFont('')}
+                  >
+                    <span className="font-chip-name" dir="ltr">
+                      {f.family}
+                    </span>
+                    <span className="font-chip-sample" dir="auto">
+                      Aa 123 · آب
+                    </span>
+                    <span className="font-chip-note">{t(f.note)}</span>
+                  </button>
+                ))}
+                {userFonts.map((f) => (
+                  <div
+                    key={f.id}
+                    className={'font-chip mine' + (prefs.fontFamily.trim() === f.family ? ' on' : '')}
+                    style={{ fontFamily: fontStack(f.family) }}
+                    onMouseEnter={() => setHoverFont(f.family)}
+                    onMouseLeave={() => setHoverFont('')}
+                  >
+                    <button
+                      className="font-chip-pick"
+                      onClick={() => onChange({ fontFamily: f.family })}
+                      onFocus={() => setHoverFont(f.family)}
+                      onBlur={() => setHoverFont('')}
+                      title={f.id}
+                    >
+                      <span className="font-chip-name" dir="ltr">
+                        {f.family}
+                      </span>
+                      <span className="font-chip-sample" dir="auto">
+                        Aa 123 · آب
+                      </span>
+                      <span className="font-chip-note" dir="ltr">
+                        {fa(Math.round(f.size / 1024))} KB
+                      </span>
+                    </button>
+                    <button className="font-chip-del" onClick={() => dropFont(f)} title={t('حذف فونت')}>
+                      <XIcon />
+                    </button>
+                  </div>
+                ))}
+                <button
+                  className="font-chip add"
+                  onClick={addFonts}
+                  onMouseEnter={() => setHoverFont('')}
+                  title={t('ttf، otf، woff یا woff2')}
+                >
+                  <span className="font-chip-name">+ {t('افزودن فونت')}</span>
+                  <span className="font-chip-note">{t('از فایل')}</span>
+                </button>
               </div>
+              <div className="font-sample" dir="auto" style={{ fontFamily: fontStack(hoverFont || prefs.fontFamily) }}>
+                <div className="font-sample-head">
+                  <span className="font-sample-name" dir="ltr">
+                    {hoverFont || prefs.fontFamily.trim() || 'Vazirmatn'}
+                  </span>
+                  <span className="font-sample-tag">{hoverFont ? t('پیش‌نمایش') : t('فونت فعلی')}</span>
+                </div>
+                <div className="font-sample-lg">مدیر فایل مکس · Max. File Manager</div>
+                <div className="font-sample-body">پوشه‌ها، پرونده‌ها، برچسب‌ها · ۱۴۰۵/۰۹/۰۳ · Aa 0123</div>
+                <div className="font-sample-bold">تأیید · لغو · حذف — OK Cancel Delete</div>
+                <div className="font-sample-path" dir="ltr">
+                  /home/maxv/Documents/report.pdf
+                </div>
+              </div>
+              <div className="pref-group">{t('کادر پنجره')}</div>
               {row(
                 t('تایتل‌بار'),
                 t('سیستم = قاب سیستم‌عامل، برنامه = نوار خود اپ'),
@@ -449,7 +604,11 @@ export function Preferences({
               )}
               {row(
                 t('گوشه‌های گرد پنجره'),
-                prefs.titlebar === 'system' ? t('فقط با تایتل‌بار برنامه ممکن است') : null,
+                prefs.titlebar === 'system'
+                  ? t('فقط با تایتل‌بار برنامه ممکن است')
+                  : api.platform === 'win32'
+                    ? t('ویندوز گوشه‌ها را خودش گرد می‌کند')
+                    : null,
                 <label className="check">
                   <input
                     type="checkbox"
@@ -486,6 +645,11 @@ export function Preferences({
                   'titlebarSide',
                   prefs.titlebar === 'system'
                 )
+              )}
+              {row(
+                t('دکمهٔ تنظیمات سیستم در سربرگ'),
+                t('Control Panel در ویندوز، System Settings در KDE و Settings مک'),
+                check(prefs.headerSystemSettings, 'headerSystemSettings')
               )}
             </>
           )}
@@ -872,15 +1036,11 @@ export function Preferences({
 
           {page === 'layout' && (
             <>
+              <div className="pref-group">{t('پنجره و پنل‌ها')}</div>
               {row(
                 t('چیدمان پنجره'),
                 t('تک‌پنجره = مثل Explorer، دوپنجره = مثل Total Commander'),
                 seg(prefs.layout, [{ v: 'single', label: t('تک‌پنجره') }, { v: 'dual', label: t('دوپنجره') }], 'layout')
-              )}
-              {row(
-                t('سایدبار'),
-                null,
-                seg(prefs.sidebar, [{ v: 'docked', label: t('چسبیده') }, { v: 'float', label: t('شناور') }], 'sidebar')
               )}
               {row(
                 t('درخت پوشه‌ها (پنل جدا)'),
@@ -900,17 +1060,31 @@ export function Preferences({
                 t('با هر تغییر پوشه در پنل فعال، درخت خودش همان پوشه را باز و نمایان می‌کند'),
                 check(prefs.treeAutoFocus, 'treeAutoFocus')
               )}
+              <div className="pref-group">{t('سایدبار')}</div>
               {row(
-                t('حافظه‌های جانبی در سایدبار'),
-                t('بخش USB و دیسک‌های جداشدنی در سایدبار نمایش داده شود'),
-                check(prefs.sidebarDrives, 'sidebarDrives')
+                t('سایدبار'),
+                null,
+                seg(prefs.sidebar, [{ v: 'docked', label: t('چسبیده') }, { v: 'float', label: t('شناور') }], 'sidebar')
+              )}
+              {row(
+                t('سمت سایدبار'),
+                null,
+                seg(
+                  prefs.sidebarSide,
+                  [
+                    { v: 'left', label: t('چپ') },
+                    { v: 'right', label: t('راست') }
+                  ],
+                  'sidebarSide'
+                )
               )}
               {row(
                 t('سطح رنگ تم سایدبار'),
-                t('تنظیم میزان غلظت رنگ تم روی سایدبار در ۶ سطح (۱ = کمترین رنگ، ۶ = پررنگ‌ترین)'),
+                t('تنظیم میزان غلظت رنگ تم روی سایدبار در ۷ سطح (۰ = بدون رنگ، هم‌رنگ هدر؛ ۶ = پررنگ‌ترین)'),
                 seg(
                   prefs.sidebarTone,
                   [
+                    { v: 0, label: fa(0) },
                     { v: 1, label: fa(1) },
                     { v: 2, label: fa(2) },
                     { v: 3, label: fa(3) },
@@ -922,9 +1096,44 @@ export function Preferences({
                 )
               )}
               {row(
+                t('حافظه‌های جانبی در سایدبار'),
+                t('بخش USB و دیسک‌های جداشدنی در سایدبار نمایش داده شود'),
+                check(prefs.sidebarDrives, 'sidebarDrives')
+              )}
+              {row(
                 t('نوار نشان‌ها'),
                 t('نشان‌های سایدبار به‌صورت یک نوار دکمه‌ای زیر نوار ابزار هم نمایش داده شوند'),
                 check(prefs.bookmarkBar, 'bookmarkBar')
+              )}
+              <div className="pref-group">{t('تب‌ها')}</div>
+              {row(
+                t('جای تب‌ها'),
+                null,
+                seg(
+                  prefs.tabsPlace,
+                  [
+                    { v: 'top', label: t('بالا') },
+                    { v: 'bottom', label: t('پایین') }
+                  ],
+                  'tabsPlace'
+                )
+              )}
+              {row(
+                t('تب‌های عمودی در سایدبار'),
+                t('فقط در نمای تک‌پنلی، بالای مکان‌ها'),
+                check(prefs.tabsVertical, 'tabsVertical')
+              )}
+              {row(
+                t('شکل تب‌ها'),
+                t('کلاسیک = تب‌های چسبیده به نوار، قرصی = هر تب یک قرص جدا'),
+                seg(
+                  prefs.tabShape,
+                  [
+                    { v: 'classic', label: t('کلاسیک') },
+                    { v: 'pill', label: t('قرصی') }
+                  ],
+                  'tabShape'
+                )
               )}
               {row(
                 t('پنهان‌کردن نوار تب با یک تب'),
@@ -1290,21 +1499,180 @@ export function Preferences({
 
           {page === 'archive' && (
             <>
+              <div className="pref-group">{t('آرشیو')}</div>
               {row(
-                t('سطح فشرده‌سازی zip'),
-                t('۰ = بدون فشرده‌سازی (سریع‌ترین)، ۹ = بیشترین فشرده‌سازی'),
-                <div className="inline-field">
-                  <input
-                    type="number"
-                    min={0}
-                    max={9}
-                    value={prefs.zipLevel}
-                    onChange={(e) =>
-                      onChange({ zipLevel: Math.min(9, Math.max(0, Number(e.target.value) || 0)) })
-                    }
-                  />
+                t('فعال کردن موتور آرشیو'),
+                t('مرور، ساخت و استخراج zip/tar؛ وقتی خاموش است فایل‌ها مثل فایل معمولی باز می‌شوند'),
+                check(prefs.archiveEnabled, 'archiveEnabled')
+              )}
+              {!prefs.archiveEnabled && (
+                <div className="hint archive-off-hint">
+                  {t('موتور آرشیو خاموش است. برای دیدن تنظیماتش آن را روشن کن.')}
                 </div>
               )}
+              {prefs.archiveEnabled && (
+                <>
+                  {row(
+                    t('سطح فشرده‌سازی zip'),
+                    t('۰ = بدون فشرده‌سازی (سریع‌ترین)، ۹ = بیشترین فشرده‌سازی'),
+                    <div className="inline-field">
+                      <input
+                        type="number"
+                        min={0}
+                        max={9}
+                        value={prefs.zipLevel}
+                        onChange={(e) =>
+                          onChange({ zipLevel: Math.min(9, Math.max(0, Number(e.target.value) || 0)) })
+                        }
+                      />
+                    </div>
+                  )}
+                  {row(
+                    t('قالب پیش‌فرض آرشیو'),
+                    t('دیالوگ فشرده‌سازی با همین قالب باز می‌شود'),
+                    <select
+                      className="pref-input"
+                      value={prefs.archiveFormat}
+                      onChange={(e) =>
+                        onChange({ archiveFormat: e.target.value as Prefs['archiveFormat'] })
+                      }
+                    >
+                      <option value="zip">ZIP (.zip)</option>
+                      <option value="tar.gz">TAR.GZ (.tar.gz)</option>
+                      <option value="tar">TAR (.tar)</option>
+                      <option value="tar.zst">TAR.ZST (.tar.zst)</option>
+                    </select>
+                  )}
+                  {row(
+                    t('رمزنگاری پیش‌فرض zip'),
+                    t('AES امن است؛ ZipCrypto فقط برای سازگاری'),
+                    <select
+                      className="pref-input"
+                      value={prefs.archiveEncryption}
+                      onChange={(e) =>
+                        onChange({ archiveEncryption: e.target.value as Prefs['archiveEncryption'] })
+                      }
+                    >
+                      <option value="aes256">AES-256</option>
+                      <option value="aes192">AES-192</option>
+                      <option value="aes128">AES-128</option>
+                      <option value="zipcrypto">ZipCrypto (legacy)</option>
+                    </select>
+                  )}
+                  {row(
+                    t('مرور خودکار zip تا حجم'),
+                    t('بالاتر از این حجم، دوبار کلیک فایل را با برنامهٔ پیش‌فرض باز می‌کند؛ مرور دستی از منوی راست‌کلیک همیشه ممکن است. ۰ = بدون محدودیت'),
+                    <div className="inline-field">
+                      <input
+                        type="number"
+                        min={0}
+                        max={10240}
+                        value={prefs.archiveZipMaxMB}
+                        onChange={(e) =>
+                          onChange({
+                            archiveZipMaxMB: Math.min(
+                              10240,
+                              Math.max(0, Number(e.target.value) || 0)
+                            )
+                          })
+                        }
+                      />
+                      <span>MB</span>
+                    </div>
+                  )}
+                </>
+              )}
+            </>
+          )}
+
+          {page === 'media' && (
+            <>
+              <div className="pref-group">{t('ویرایشگرهای توکار')}</div>
+              {row(
+                t('باز کردن در همان پنجره'),
+                t('همهٔ نمایشگرها و ویرایشگرها (PDF، متن و Markdown، آفیس، ODF، کد، EPUB، تصویر، ویدئو، موسیقی و پلی‌لیست) در همان پنجره باز می‌شوند، نه در پنجرهٔ جداگانه'),
+                check(prefs.inlineViewers, 'inlineViewers')
+              )}
+              <div className="pref-group">{t('PDF')}</div>
+              {row(
+                t('ویرایشگر PDF (EmbedPDF)'),
+                t('کلیک روی PDF پنجرهٔ ویرایشگر را با هایلایت، یادداشت و امضا باز می‌کند؛ «ذخیره» روی همان فایل می‌نویسد'),
+                check(prefs.pdfEditor, 'pdfEditor')
+              )}
+              <div className="pref-group">{t('آفیس (Word، PowerPoint، Excel)')}</div>
+              {row(
+                t('نمایشگر/ویرایشگر آفیس'),
+                t('پیش‌نمایش و دوبار کلیک docx/pptx/xlsx از همین ماژول می‌آید؛ ویرایشگر در پنجرهٔ خودش باز می‌شود و «ذخیره» روی همان فایل می‌نویسد'),
+                check(prefs.officeEditor, 'officeEditor')
+              )}
+              <div className="pref-group">{t('OpenDocument (ODT، ODS، ODP)')}</div>
+              {row(
+                t('نمایشگر/ویرایشگر ODF (ZetaOffice)'),
+                t('با فعال کردن این گزینه، موتور آفلاین ZetaOffice (~۵۲ مگابایت) یک‌بار دریافت می‌شود و فایل‌های odt/ods/odp کاملاً آفلاین باز و ویرایش می‌شوند'),
+                <input
+                  type="checkbox"
+                  checked={prefs.odfEditor}
+                  onChange={(e) => {
+                    const next = e.target.checked
+                    onChange({ odfEditor: next })
+                    if (next && zetaStatus && !zetaStatus.installed && !zetaStatus.downloading) {
+                      void api.office.zetaInstall()
+                    }
+                  }}
+                />
+              )}
+              {prefs.odfEditor && zetaStatus && (
+                <div className="pref-row">
+                  <div className="pref-label">
+                    <span>{t('وضعیت موتور ODF')}</span>
+                    <span className="pref-sub">
+                      {zetaStatus.installed
+                        ? t('نصب‌شده و آماده (آفلاین)')
+                        : zetaStatus.downloading
+                          ? t('در حال دریافت… {n}٪', {
+                              n: fa(
+                                zetaStatus.total > 0
+                                  ? Math.min(100, Math.round((zetaStatus.progress / zetaStatus.total) * 100))
+                                  : 0
+                              )
+                            })
+                          : zetaStatus.error
+                            ? zetaStatus.error
+                            : t('دریافت‌نشده')}
+                    </span>
+                  </div>
+                  <div className="pref-ctrl">
+                    {!zetaStatus.installed && !zetaStatus.downloading && (
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => void api.office.zetaInstall()}
+                      >
+                        {t('دریافت موتور ODF')}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+              <div className="pref-group">{t('جداول CSV / TSV')}</div>
+              {row(
+                t('نمایشگر/ویرایشگر CSV (Glide Data Grid)'),
+                t('پیش‌نمایش و ویرایش سریع فایل‌های csv و tsv در جدول مجازی با جست‌وجو و ذخیرهٔ مستقیم'),
+                check(prefs.csvEditor, 'csvEditor')
+              )}
+              <div className="pref-group">{t('کد و اسکریپت')}</div>
+              {row(
+                t('ویرایشگر کد (Monaco)'),
+                t('دوبار کلیک روی فایل‌های برنامه‌نویسی (js, ts, py, c, cpp, java, go, rs, sh, json, yaml, xml و…) پنجرهٔ Monaco را با رنگ‌آمیزی و تکمیل کد باز می‌کند؛ «ذخیره» روی همان فایل می‌نویسد'),
+                check(prefs.codeEditor, 'codeEditor')
+              )}
+              <div className="pref-group">{t('کتاب الکترونیکی')}</div>
+              {row(
+                t('خوانندهٔ EPUB (Foliate)'),
+                t('دوبار کلیک روی فایل‌های epub یک پنجرهٔ خواندن با فهرست فصل‌ها، پیمایش صفحه و نوار پیشرفت باز می‌کند؛ محتوای اسکریپتی کتاب اجرا نمی‌شود'),
+                check(prefs.epubReader, 'epubReader')
+              )}
+              <div className="pref-group">{t('تصویر و گالری')}</div>
               {row(
                 t('قالب ذخیرهٔ تصویر'),
                 t('فقط روی «ذخیره به‌عنوان کپی» اثر دارد؛ جایگزینی همیشه قالب خود فایل را نگه می‌دارد'),
@@ -1352,6 +1720,13 @@ export function Preferences({
                 </div>
               )}
               {row(t('حلقه‌ای بودن گالری'), t('در آخرین عکس به اولی برگردد'), check(prefs.galleryLoop, 'galleryLoop'))}
+              <div className="pref-group">{t('موسیقی و ویدیو')}</div>
+              {row(
+                t('پخش‌کنندهٔ موسیقی و ویدیو'),
+                t('پلی‌لیست در پنل پیش‌نمایش؛ خاموش = این ماژول هیچ بخشی بار نمی‌کند و حافظه نمی‌گیرد'),
+                check(prefs.musicPlayer, 'musicPlayer')
+              )}
+              <div className="pref-group">{t('پیش‌نمایش')}</div>
               {row(
                 t('سقف پیش‌نمایش متن'),
                 t('کیلوبایت؛ فایل بزرگ‌تر بریده می‌شود'),
@@ -1375,15 +1750,36 @@ export function Preferences({
           {page === 'transfer' && (
             <>
               {row(
-                t('رد کردن فایل‌های موجود'),
-                t('اگر نامی در مقصد هست، همان‌جا بمانَد و کپی نشود (به‌جای ساختن «نام (۲)»)'),
-                check(prefs.transferSkipExisting, 'transferSkipExisting')
+                t('نمایش پیشرفت عملیات'),
+                t('پنجرهٔ شناور مثل ویندوز (پیش‌فرض)، یا نوار پایین پنجره'),
+                seg(
+                  prefs.jobsDisplay,
+                  [
+                    { v: 'dialog', label: t('پنجره') },
+                    { v: 'strip', label: t('نوار پایین') }
+                  ],
+                  'jobsDisplay'
+                )
               )}
               {row(
-                t('فقط جدیدترها'),
-                t('اگر فایل مقصد جدیدتر یا هم‌زمان باشد، منتقل نشود'),
-                check(prefs.transferNewerOnly, 'transferNewerOnly')
+                t('وقتی نامی در مقصد هست'),
+                t('برای همهٔ کپی/انتقال‌ها: دکمه‌ها، کلیدها، کشیدن‌و‌رهاکردن و MCP'),
+                <select
+                  className="pref-input"
+                  value={prefs.transferConflict}
+                  onChange={(e) =>
+                    onChange({ transferConflict: conflictOf({ conflict: e.target.value as ConflictPolicy }) })
+                  }
+                >
+                  <option value="keep">{t('نگه‌داشتن هر دو')}</option>
+                  <option value="overwrite">{t('رونویسی همه')}</option>
+                  <option value="skip">{t('رد کردن همه')}</option>
+                  <option value="newer">{t('فقط جدیدترها')}</option>
+                </select>
               )}
+              <div className="hint">
+                {t('«نگه‌داشتن هر دو» هیچ فایلی را از دست نمی‌دهد (نام تکراری «(۲)» می‌گیرد)؛ «رونویسی همه» جای فایل مقصد می‌نویسد؛ «رد کردن همه» فایل مقصد را دست‌نخورده می‌گذارد؛ «فقط جدیدترها» فقط وقتی رونویسی می‌کند که مبدأ تازه‌تر باشد.')}
+              </div>
               {row(
                 t('محدودیت سرعت'),
                 t('کیلوبایت بر ثانیه؛ ۰ یعنی بی‌نهایت'),
@@ -1421,6 +1817,9 @@ export function Preferences({
                   'doubleClick'
                 )
               )}
+              <div className="hint">
+                {t('سند متنی در هر سه حالت با ادیتور خود برنامه باز می‌شود؛ درون همین پنجره یا پنجرهٔ جدا را «باز کردن در همان پنجره» تعیین می‌کند. مارک‌داون حتی در حالت «اجرا» هم به ادیتور می‌رود و فقط برنامهٔ پیش‌فرض دستی برای آن پسوند بر آن مقدم است.')}
+              </div>
               {row(t('تأیید پیش از حذف'), t('پرسش قبل از سطل بازیافت یا حذف قطعی'), check(prefs.confirmDelete, 'confirmDelete'))}
               {row(t('حذف پیش‌فرض به سطل بازیافت'), t('خاموش = حذف قطعی'), check(prefs.trashByDefault, 'trashByDefault'))}
             </>
@@ -1579,7 +1978,11 @@ export function Preferences({
                 row(
                   t('مدیر فایل پیش‌فرض سیستم'),
                   isDefault
-                    ? t('این برنامه مدیر فایل پیش‌فرض سیستم برای باز کردن پوشه‌ها است')
+                    ? api.platform === 'win32'
+                      ? t(
+                          'این برنامه همهٔ پوشه‌های واقعی را باز می‌کند؛ Control Panel و This PC همان‌طور در Explorer می‌مانند'
+                        )
+                      : t('این برنامه مدیر فایل پیش‌فرض سیستم برای باز کردن پوشه‌ها است')
                     : t('باز کردن پوشه‌ها از برنامه‌های دیگر در این برنامه انجام شود'),
                   <button
                     type="button"

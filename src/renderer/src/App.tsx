@@ -1,9 +1,9 @@
 import { getLang, setLang, subscribeLang, t } from './i18n.ts'
-import { Fragment, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { api, type Chrome, type CloudView, type DesktopApp, type DirRef, type Drive, type Entry, type FolderMeta, type Job, type RemoteProfile, type SearchProgress, type SyncJob, type SyncMode, type SyncProgress } from './api'
+import { Fragment, Suspense, lazy, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { api, musicBridge, type ArchiveProgress, type Chrome, type CloudBinding, type CloudView, type DesktopApp, type DirRef, type Drive, type Entry, type FolderMeta, type Job, type RemoteProfile, type SearchProgress, type SyncJob, type SyncMode, type SyncProgress } from './api'
 import { ContextMenu, type MenuAction, type MenuItem } from './ContextMenu'
 import { DrivesPage } from './DrivesPage'
-import { ArchiveDialog, type ArchiveJob } from './ArchiveDialog'
+import { ArchiveDialog, type ArchiveJob, type ArchiveRunOpts } from './ArchiveDialog'
 import { FolderDialog } from './FolderDialog'
 import { DiffDialog } from './DiffDialog'
 import { Editor } from './Editor'
@@ -13,6 +13,8 @@ import { PropertiesDialog } from './PropertiesDialog'
 import { clearDragPaths, dragOutPaths, lastDragPaths, releaseDragOut } from './drag'
 import { dragLog } from './draglog'
 import { JobsBar } from './JobsBar'
+import { ProgressDialog } from './ProgressDialog'
+import { isLiveJob } from './JobCard'
 import { progressFilesLabel, progressPercent } from './cloud-view'
 import { Pane, type FolderView, type PaneState, type SearchQuery, type View } from './Pane'
 import { PreviewPanel } from './PreviewPanel'
@@ -29,6 +31,18 @@ import {
   type WallpaperFillMode
 } from '../../shared/wallpaper.ts'
 import { PresetsDialog } from './PresetsDialog'
+
+// the document windows double as docked panels: lazy, so a viewer's engine only loads on use
+const DockPdf = lazy(() => import('./StandalonePdf').then((m) => ({ default: m.StandalonePdf })))
+const DockOffice = lazy(() =>
+  import('./StandaloneOffice').then((m) => ({ default: m.StandaloneOffice }))
+)
+const DockCode = lazy(() => import('./StandaloneCode').then((m) => ({ default: m.StandaloneCode })))
+const DockEpub = lazy(() => import('./StandaloneEpub').then((m) => ({ default: m.StandaloneEpub })))
+// the playlist/transport panel is the same component the side preview uses; one chunk, two homes
+const DockMusic = lazy(() => import('./MusicPlayer').then((m) => ({ default: m.MusicPlayer })))
+
+type DockKind = 'pdf' | 'office' | 'code' | 'epub' | 'text' | 'media' | 'music'
 import { Preferences } from './Preferences'
 import {
   COLUMNS,
@@ -49,6 +63,7 @@ import { TreePane } from './TreePane'
 import { SearchOverlay } from './SearchOverlay'
 import { Sidebar } from './Sidebar'
 import { SheetHead } from './Sheet'
+import { TabStrip } from './TabStrip'
 import { RemoteDialog } from './RemoteDialog'
 import { CloudDialog } from './CloudDialog'
 import { SyncWorkspace } from './SyncWorkspace'
@@ -56,10 +71,31 @@ import { SymlinkDialog } from './SymlinkDialog'
 import { WindowButtons } from './WindowButtons'
 import { CommandBar } from './CommandBar'
 import { BookmarkBar } from './BookmarkBar'
+import { BookmarkNameDialog } from './BookmarkNameDialog'
+import { AboutDialog } from './AboutDialog'
+import { isProgramName } from '../../shared/program.ts'
 import { profileUri } from '../../shared/remote-profile.ts'
 import { pairKey } from '../../shared/sync.ts'
 import { COMMANDS, type CommandId } from './commands'
-import { appModifier, matchAccel, systemShortcut } from './keys'
+import {
+  addMusic,
+  bindMusicSave,
+  closeMusic,
+  disposeMusic,
+  loadMusic,
+  musicState,
+  openMusicPanel,
+  openMusicPlaylist,
+  playAt,
+  removeMusic,
+  seekMusic,
+  setVolume,
+  stepMusic,
+  subscribeMusic,
+  toggleMusic
+} from './music'
+import { appModifier, matchAccel, physicalKey, systemShortcut } from './keys'
+import { dropIsRefused, isSamePath } from './drop.ts'
 import { BLANK_TEMPLATE, NEW_CATEGORIES, NEW_FILE_TEMPLATES, type NewIconName } from './newTemplates.ts'
 import {
   audioTargets,
@@ -73,8 +109,11 @@ import {
   modeString,
   cleanMarkNames,
   isArchiveName,
+  archiveStemName,
+  isAudioFile,
   isIgnoredName,
   isImage,
+  isPlaylistName,
   isRemotePath,
   isVideo,
   joinPath,
@@ -82,12 +121,18 @@ import {
   mediaUrl,
   menuTargets,
   navIndex,
+  enabledOfficeKind,
   openAction,
+  paneEntries,
+  opensInCode,
   opensInEditor,
+  isEpubName,
   orderEntries,
+  parsePlaylist,
   reorderItem,
   remoteProtocolLabel,
   remoteRootLabel,
+  sidewaysMove,
   terminalDir,
   typeLabel,
   type GroupKey,
@@ -130,6 +175,7 @@ import {
   UnlockIcon,
   ListIcon,
   MenuIcon,
+  MonitorIcon,
   MoonIcon,
   MoveIcon,
   PaletteIcon,
@@ -144,7 +190,8 @@ import {
   TrashIcon,
   TrashXIcon,
   XIcon,
-  ConfirmIcon
+  ConfirmIcon,
+  ControlPanelIcon
 } from './Icons'
 
 let tabCounter = 1
@@ -235,6 +282,7 @@ const newPane = (dir: string): PaneState => {
     virtual: null,
     results: null,
     archive: null,
+    archiveDir: '',
     preview: null,
     error: '',
     loading: true,
@@ -250,10 +298,16 @@ const cycleView = (v: View): View => (v === 'list' ? 'grid' : v === 'grid' ? 'co
 
 const tabOf = (s: PaneState) => s.tabs[s.ti]
 
+/** One id per archive run, so progress events for a cancelled or finished run are ignored. */
+const archiveOpId = (): string =>
+  typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+
 const OP_LABEL: Record<string, string> = {
   copy: 'کپی',
   move: 'انتقال',
-  trash: 'سطل بازیافت',
+  trash: 'به سطل بازیافت',
   delete: 'حذف'
 }
 
@@ -294,7 +348,12 @@ export default function App() {
   /** custom bookmark titles (path → title), display-only */
   const [markNames, setMarkNames] = useState<Record<string, string>>({})
   const [markRowMenu, setMarkRowMenu] = useState<{ path: string; x: number; y: number } | null>(null)
+  const [cloudRowMenu, setCloudRowMenu] = useState<{ binding: CloudBinding; x: number; y: number } | null>(null)
   const [markRename, setMarkRename] = useState<{ path: string; tick: number } | null>(null)
+  const [aboutOpen, setAboutOpen] = useState(false)
+  const [appVersion, setAppVersion] = useState('')
+  /** KDE/macOS have a settings app of their own; Windows uses the Control Panel button instead */
+  const [sysSettings, setSysSettings] = useState(false)
   /** bookmark path → folder colour/icon, so the sidebar shows the folder's own glyph */
   const [markIcons, setMarkIcons] = useState<Record<string, { color?: string; icon?: string }>>({})
   /** folder path → own colour/icon for the tab strip */
@@ -302,6 +361,10 @@ export default function App() {
   const [tabIconTick, setTabIconTick] = useState(0)
   const [sizes, setSizes] = useState<Record<string, string>>({})
   const [jobs, setJobs] = useState<Job[]>([])
+  /** dialog mode: the progress window was sent to the background for the run in progress */
+  const [progressMin, setProgressMin] = useState(false)
+  /** dialog mode: the bottom strip is an on-demand panel, never opened by itself */
+  const [jobsStripOpen, setJobsStripOpen] = useState(false)
   const [indexStatus, setIndexStatus] = useState<SearchProgress | null>(null)
   const [prompt, setPrompt] = useState<{
     kind: 'mkdir' | 'rename' | 'createFile'
@@ -346,6 +409,8 @@ export default function App() {
   } | null>(null)
   const [previewOn, setPreviewOn] = useState(false)
   const [previewPath, setPreviewPath] = useState<string | null>(null)
+  /** a document viewer docked in the side panel (prefs.inlineViewers) instead of its own window */
+  const [dockDoc, setDockDoc] = useState<{ path: string; kind: DockKind; pane: number } | null>(null)
   const [editor, setEditor] = useState<string | null>(null)
   const [editorMax, setEditorMax] = useState(false)
   const [palette, setPalette] = useState<{ id: string; name: string; color: string }[]>([])
@@ -363,6 +428,8 @@ export default function App() {
   const [archiveJob, setArchiveJob] = useState<ArchiveJob | null>(null)
   const [archiveBusy, setArchiveBusy] = useState(false)
   const [archiveResult, setArchiveResult] = useState('')
+  const [archiveProgress, setArchiveProgress] = useState<ArchiveProgress | null>(null)
+  const archiveOpRef = useRef<string | null>(null)
   /** the pair the sync workspace was opened for; the workspace owns its own compare/plan state */
   const [syncOpen, setSyncOpen] = useState<{ left: string; right: string } | null>(null)
   const [syncKey, setSyncKey] = useState(0)
@@ -372,6 +439,13 @@ export default function App() {
   useEffect(() => {
     prefsRef.current = prefs
   }, [prefs])
+  useEffect(
+    () =>
+      api.onArchiveProgress((p) => {
+        if (archiveOpRef.current && p && p.opId === archiveOpRef.current) setArchiveProgress(p)
+      }),
+    []
+  )
   const [diff, setDiff] = useState<{ a: string; b: string; result: any } | null>(null)
   const [gallery, setGallery] = useState<{ images: Entry[]; start: string } | null>(null)
   const [fullscreen, setFullscreen] = useState(false)
@@ -428,6 +502,86 @@ export default function App() {
   }
 
   const systemDark = useSystemDark()
+  // The music player owns its own store; saving the playlist is the only prefs write it needs.
+  useEffect(() => {
+    bindMusicSave((paths) => updatePrefs({ musicPlaylist: paths }))
+  })
+  // Off means off: the store gives back its <audio> and playlist, and no UI chunk is loaded.
+  useEffect(() => {
+    if (prefs.musicPlayer) loadMusic(prefs.musicPlaylist)
+    else disposeMusic()
+    // the saved list is read when the module is switched on, not on every prefs write
+  }, [prefs.musicPlayer])
+  // The standalone window mirrors this store. Position changes 4×/second; everything else is
+  // pushed at once, so a click in either window shows up in the other without a visible lag.
+  useEffect(() => {
+    if (!prefs.musicPlayer) return
+    let last = ''
+    let lastAt = 0
+    let lastPos = -1
+    const push = () => {
+      const m = musicState()
+      const base = `${m.items.join('\u0000')}|${m.index}|${m.playing}|${m.dur}|${m.volume}`
+      const at = Date.now()
+      const state = {
+        items: m.items,
+        index: m.index,
+        playing: m.playing,
+        pos: m.pos,
+        dur: m.dur,
+        volume: m.volume
+      }
+      if (base !== last) {
+        last = base
+        lastAt = at
+        lastPos = m.pos
+        musicBridge.push(state)
+      } else if (m.pos !== lastPos && at - lastAt >= 250) {
+        lastAt = at
+        lastPos = m.pos
+        musicBridge.push(state)
+      }
+    }
+    push()
+    return subscribeMusic(push)
+  }, [prefs.musicPlayer])
+  // The window only sends commands: the one <audio> element and its store stay in this window.
+  useEffect(() => {
+    if (!prefs.musicPlayer) return
+    return musicBridge.onCmd((cmd) => {
+      switch (cmd.type) {
+        case 'toggle':
+          toggleMusic()
+          break
+        case 'next':
+          stepMusic(1)
+          break
+        case 'prev':
+          stepMusic(-1)
+          break
+        case 'play':
+          playAt(cmd.index)
+          break
+        case 'seek':
+          seekMusic(cmd.pos)
+          break
+        case 'volume':
+          setVolume(cmd.volume)
+          break
+        case 'remove':
+          removeMusic(cmd.index)
+          break
+      }
+    })
+  }, [prefs.musicPlayer])
+  // Closing the standalone music window stops the sound and hides the preview music panel: the one
+  // <audio> element lives in this window, so the controller window closing alone would leave it on.
+  useEffect(() => {
+    if (!prefs.musicPlayer) return
+    return api.player.onWindowClosed((kind) => {
+      if (kind === 'music') closeMusic()
+    })
+  }, [prefs.musicPlayer])
   const theme: 'dark' | 'light' =
     prefs.theme === 'system' ? (systemDark ? 'dark' : 'light') : prefs.theme
   const setTheme = (t: Prefs['theme'] | ((cur: Prefs['theme']) => Prefs['theme'])) =>
@@ -572,8 +726,13 @@ export default function App() {
   }, [prefs.colorTheme])
 
   useEffect(() => {
-    document.documentElement.dataset.sidebarTone = String(prefs.sidebarTone || 1)
-  }, [prefs.sidebarTone])
+    document.documentElement.dataset.sidebarTone = String(prefs.sidebarTone)
+    document.documentElement.dataset.contentTone = String(prefs.contentTone)
+  }, [prefs.sidebarTone, prefs.contentTone])
+
+  useEffect(() => {
+    document.documentElement.dataset.tabShape = prefs.tabShape
+  }, [prefs.tabShape])
 
   useEffect(() => {
     if (!marks.length) {
@@ -606,12 +765,18 @@ export default function App() {
     }
   }, [tabPathsKey, tabIconTick])
 
-  // rounded corners are CSS on a transparent frameless window; nothing else can round it
+  // rounded corners are CSS on a transparent frameless window; nothing else can round it.
+  // Windows rounds the window itself (DWM) and that window is opaque, so the CSS radius must stay
+  // off there — otherwise the corners outside it would show the window colour.
   useEffect(() => {
-    const on = chrome.customTitlebar && chrome.rounded
+    const on = chrome.customTitlebar && chrome.rounded && api.platform !== 'win32'
     document.documentElement.dataset.rounded = on ? '1' : '0'
     document.documentElement.style.setProperty('--chrome-h', chrome.customTitlebar ? '36px' : '0px')
-  }, [chrome])
+    // layout switches are plain CSS hooks: the document element carries the choice, style.css reacts
+    document.documentElement.dataset.tabsPlace = prefs.tabsPlace
+    document.documentElement.dataset.tabsVertical = prefs.tabsVertical ? '1' : '0'
+    document.documentElement.dataset.sidebarSide = prefs.sidebarSide
+  }, [chrome, prefs.tabsPlace, prefs.tabsVertical, prefs.sidebarSide])
 
   // boot: restore the last session, fall back to home
   useEffect(() => {
@@ -621,6 +786,8 @@ export default function App() {
       setRemotes(remoteProfiles)
       void api.cloud.list().then(setClouds, () => undefined)
       void api.labelPalette().then(setPalette)
+      void api.app.version().then(setAppVersion, () => undefined)
+      void api.hasSystemSettings().then(setSysSettings, () => undefined)
       const s: any = st ?? {}
       const p = mergePrefs(s.prefs ?? migrateLegacy(s))
       setPrefs(p)
@@ -787,6 +954,12 @@ export default function App() {
     return off
   }, [])
 
+  // a new run reopens the progress dialog after the previous one was sent to the background
+  useEffect(() => {
+    if (!jobs.length) setJobsStripOpen(false)
+    if (!jobs.some(isLiveJob)) setProgressMin(false)
+  }, [jobs])
+
   // sync events: live progress, one completion note, and jobs saved by MCP before the next reload
   useEffect(
     () =>
@@ -923,10 +1096,18 @@ export default function App() {
     if (!sideEl) return
     const rect = sideEl.getBoundingClientRect()
     const rtl = document.documentElement.dir === 'rtl'
+    // sidebarSide is inline-axis-relative: 'right' is the end of the row, so the outer edge mirrors
+    const atRight = prefs.sidebarSide === 'right'
 
     let curWidth = prefs.sidebarWidth
     const move = (e: PointerEvent) => {
-      const raw = rtl ? rect.right - e.clientX : e.clientX - rect.left
+      const raw = atRight
+        ? rtl
+          ? e.clientX - rect.left
+          : rect.right - e.clientX
+        : rtl
+          ? rect.right - e.clientX
+          : e.clientX - rect.left
       const clamped = Math.min(600, Math.max(160, Math.round(raw)))
       if (clamped !== curWidth) {
         curWidth = clamped
@@ -1254,8 +1435,7 @@ export default function App() {
   }
 
   const transferOpts = () => ({
-    skipExisting: prefs.transferSkipExisting,
-    newerOnly: prefs.transferNewerOnly,
+    conflict: prefs.transferConflict,
     limitBps: prefs.speedLimitKB > 0 ? prefs.speedLimitKB * 1024 : 0
   })
 
@@ -1294,7 +1474,9 @@ export default function App() {
           hist: [dir],
           hi: 0,
           virtual: null,
-          results: null
+          results: null,
+          archive: null,
+          archiveDir: ''
         })
       }
       const hist = [...s.hist.slice(0, s.hi + 1), dir]
@@ -1305,7 +1487,9 @@ export default function App() {
         hist,
         hi: hist.length - 1,
         virtual: null,
-        results: null
+        results: null,
+        archive: null,
+        archiveDir: ''
       })
     })
   }
@@ -1339,7 +1523,9 @@ export default function App() {
           hist: [s.hist[hi]],
           hi: 0,
           virtual: null,
-          results: null
+          results: null,
+          archive: null,
+          archiveDir: ''
         })
       }
       return patch(p, i, {
@@ -1348,13 +1534,31 @@ export default function App() {
         sel: [],
         filter: '',
         virtual: null,
-        results: null
+        results: null,
+        archive: null,
+        archiveDir: ''
       })
     })
   }
 
   const up = (i: number) => {
-    const parent = panes?.[i].listing?.parent
+    const pane = panes?.[i]
+    if (pane?.archive) {
+      // Inside an archive the "parent" is the folder above the open one; at its root it is the
+      // folder that holds the archive, not the folder above the tab.
+      const inner = pane.archiveDir ?? ''
+      if (inner) {
+        const cut = inner.lastIndexOf('/')
+        const parent = cut < 0 ? '' : inner.slice(0, cut)
+        const from = pane.archive + '!' + inner
+        if (parent) openArchiveDir(i, parent, from)
+        else openArchiveDir(i, '', from)
+        return
+      }
+      go(i, dirOf(pane.archive))
+      return
+    }
+    const parent = pane?.listing?.parent
     if (parent) go(i, parent)
   }
 
@@ -1366,17 +1570,8 @@ export default function App() {
       return
     }
     if (me.archive) {
-      const dest = tabOf(panes[1 - i])
       const names = me.sel.map((p) => p.slice(me.archive!.length + 1))
-      setNote(t('در حال استخراج…'))
-      const r = await api.extract(me.archive, names, dest)
-      setNote(
-        r.errors.length
-          ? `استخراج: ${fa(r.done)} فایل، ${fa(r.errors.length)} خطا — ${r.errors[0]}`
-          : `استخراج: ${fa(r.done)} فایل به ${baseName(dest)}`
-      )
-      setPanes((p) => p && patch(p, i, { sel: [] }))
-      await load(1 - i, dest)
+      openExtract(i, undefined, { archive: me.archive, names, dest: tabOf(panes[1 - i]) })
       return
     }
     if (kind === 'copy' || kind === 'move') {
@@ -1482,25 +1677,73 @@ export default function App() {
   }
 
   const openArchive = async (i: number, archive: string) => {
+    if (!prefs.archiveEnabled) {
+      setNote(t('موتور آرشیو خاموش است؛ از تنظیمات فعالش کن'))
+      return
+    }
     if (remoteGuard(archive)) return
     setPanes((p) => p && patch(p, i, { loading: true }))
     const r = await api.archive(archive)
+    if (r.error) {
+      setPanes((p) => p && patch(p, i, { loading: false }))
+      setNote(r.error)
+      return
+    }
+    // the archive's own name is already a breadcrumb: the chip only carries the state
+    const label = `${t('{n} مورد در آرشیو', { n: fa(r.entries.length) })}${
+      r.encrypted ? ` · ${t('رمزدار')}` : ''
+    }`
     setPanes((p) =>
       p &&
       patch(p, i, {
-        virtual: { kind: 'archive', label: `${baseName(archive)} · ${fa(r.entries.length)}` },
+        virtual: { kind: 'archive', label },
         results: r.entries,
         archive,
+        archiveDir: '',
         sel: [],
         loading: false
       })
     )
+    // archive members have no real path: the side preview and the image thumbs stay off here
+    setPreviewOn(false)
+    setPreviewPath(null)
+    if (r.encrypted) setNote(t('این آرشیو رمز دارد؛ برای استخراج رمز لازم است'))
+  }
+
+  /**
+   * Move between folders inside the open archive: the members list is flat, so the folder is a
+   * filter over it (`archiveDir`), not a listing of its own. `select` restores the cursor on the
+   * folder we just came out of, like `go` does for real folders.
+   */
+  const openArchiveDir = (i: number, inner: string, select?: string) => {
+    setPanes((p) => {
+      if (!p) return p
+      const me = p[i]
+      if (!me?.archive) return p
+      const clean = inner.replace(/^\/+|\/+$/g, '')
+      // the label stays as `openArchive` wrote it: the same archive, one folder deeper
+      return patch(p, i, {
+        archiveDir: clean,
+        sel: select ? [select] : [],
+        filter: '',
+        error: '',
+        loading: false
+      })
+    })
   }
 
   /** Compress the selection into a zip; the dialog decides name, level and destination. */
   const openCompress = (i: number) => {
+    if (!prefs.archiveEnabled) {
+      setNote(t('موتور آرشیو خاموش است؛ از تنظیمات فعالش کن'))
+      return
+    }
     if (!panes) return
     const me = panes[i]
+    if (me.archive) {
+      setNote(t('داخل آرشیو نمی‌شود فشرده کرد؛ اول استخراجش کن'))
+      return
+    }
     if (remoteGuard(tabOf(me)) || me.sel.some((p) => remoteGuard(p))) return
     if (!me.sel.length) {
       setNote(t('چیزی انتخاب نشده'))
@@ -1509,6 +1752,7 @@ export default function App() {
     const name =
       me.sel.length === 1 ? baseName(me.sel[0]).replace(/\.[^.]+$/, '') : baseName(tabOf(me))
     setArchiveResult('')
+    setArchiveProgress(null)
     setArchiveJob({
       mode: 'compress',
       files: me.sel,
@@ -1516,60 +1760,274 @@ export default function App() {
       name,
       here: tabOf(me),
       other: tabOf(panes[1 - i]),
-      level: prefs.zipLevel
+      level: prefs.zipLevel,
+      format: prefs.archiveFormat,
+      encryption: prefs.archiveEncryption
     })
   }
 
-  const openExtract = (i: number, path?: string) => {
+  const openExtract = (
+    i: number,
+    path?: string,
+    extra?: { names?: string[]; archive?: string; dest?: string }
+  ) => {
+    if (!prefs.archiveEnabled) {
+      setNote(t('موتور آرشیو خاموش است؛ از تنظیمات فعالش کن'))
+      return
+    }
     if (!panes) return
-    const p = path ?? panes[i].sel[0]
+    const p = extra?.archive ?? path ?? panes[i].sel[0]
     if (remoteGuard(p)) return
-    if (!p || !isArchiveName(baseName(p))) {
+    if (!p || (!extra?.archive && !isArchiveName(baseName(p)))) {
       setNote(t('یک فایل فشرده انتخاب کن'))
       return
     }
     setArchiveResult('')
+    setArchiveProgress(null)
     setArchiveJob({
       mode: 'extract',
       files: [],
       path: p,
+      names: extra?.names ?? [],
       name: baseName(p),
       here: tabOf(panes[i]),
       other: tabOf(panes[1 - i]),
-      level: 0
+      dest: extra?.dest ?? tabOf(panes[i]),
+      level: 0,
+      encryption: prefs.archiveEncryption,
+      conflict: prefs.archiveConflict,
+      subfolder: prefs.archiveSubfolder,
+      symlinks: prefs.archiveSymlinks
     })
   }
 
-  const runArchive = async (opts: { name: string; level: number; dest: string }) => {
+  /**
+   * Right-click extraction, no dialog: the menu names the layout, so this must not ask again.
+   * `smart` lets the archive roots decide (one root = here, several = a folder named after it);
+   * otherwise a folder is always made.
+   */
+  const extractNow = async (i: number, archive: string, smart: boolean) => {
+    if (!panes || archiveBusy) return
+    // an archive browsed inside the pane has a `zip!inner` pseudo-path, not a file to open
+    if (panes[i].archive) return
+    if (!prefs.archiveEnabled) {
+      setNote(t('موتور آرشیو خاموش است؛ از تنظیمات فعالش کن'))
+      return
+    }
+    if (remoteGuard(archive)) return
+    const dest = tabOf(panes[i])
+    const opId = archiveOpId()
+    archiveOpRef.current = opId
+    setArchiveProgress(null)
+    setArchiveBusy(true)
+    setNote(t('در حال استخراج…'))
+    try {
+      const r = await api.extract({
+        archive,
+        dest,
+        names: [],
+        conflict: prefs.archiveConflict,
+        subfolder: !smart,
+        smart,
+        symlinks: prefs.archiveSymlinks,
+        opId
+      })
+      if (r.errors.length) {
+        setNote(`${t('{n} خطا', { n: fa(r.errors.length) })} — ${r.errors[0]}`)
+      } else {
+        const skipped = r.skipped ? ` · ${t('{n} رد شد', { n: fa(r.skipped) })}` : ''
+        setNote(`${t('استخراج انجام شد')}: ${t('{n} فایل', { n: fa(r.done) })}${skipped}`)
+      }
+    } finally {
+      archiveOpRef.current = null
+      setArchiveBusy(false)
+      setArchiveProgress(null)
+    }
+    await load(i, dest)
+  }
+
+  const runArchive = async (opts: ArchiveRunOpts) => {
     if (!archiveJob || !panes) return
+    const opId = archiveOpId()
+    archiveOpRef.current = opId
+    setArchiveProgress(null)
     setArchiveBusy(true)
     if (archiveJob.mode === 'compress') {
-      setNote(t('در حال ساخت آرشیو…'))
-      const r = await api.createArchive(opts.dest, opts.name, archiveJob.files, opts.level)
-      setArchiveBusy(false)
-      setArchiveResult(
-        'error' in r
-          ? `${t('آرشیو ساخته نشد')} — ${r.error}`
-          : `${baseName(r.path)} · ${t('{n} فایل', { n: fa(r.files) })} · ${fmtSize(r.bytes, false, prefs.sizeFormat)}`
-      )
-      if (!('error' in r)) setNote(`${t('آرشیو ساخته شد')}: ${baseName(r.path)}`)
+      updatePrefs({
+        archiveFormat: opts.format,
+        archiveEncryption: opts.encryption,
+        zipLevel: Math.min(9, Math.max(0, Math.round(opts.level)))
+      })
     } else {
-      setNote(t('در حال استخراج…'))
-      const r = await api.extract(archiveJob.path, [], opts.dest)
+      updatePrefs({
+        archiveConflict: opts.conflict,
+        archiveSubfolder: opts.subfolder,
+        archiveSymlinks: opts.symlinks
+      })
+    }
+    try {
+      if (archiveJob.mode === 'compress') {
+        setNote(t('در حال ساخت آرشیو…'))
+        const r = await api.createArchive({
+          dir: opts.dest,
+          name: opts.name,
+          sources: archiveJob.files,
+          format: opts.format,
+          level: opts.level,
+          method: opts.level === 0 ? 'store' : 'auto',
+          password: opts.password || undefined,
+          encryption: opts.encryption,
+          comment: opts.comment || undefined,
+          opId
+        })
+        setArchiveResult(
+          'error' in r
+            ? `${t('آرشیو ساخته نشد')} — ${r.error}`
+            : `${baseName(r.path)} · ${t('{n} فایل', { n: fa(r.files) })} · ${fmtSize(r.bytes, false, prefs.sizeFormat)}`
+        )
+        if (!('error' in r)) {
+          setNote(`${t('آرشیو ساخته شد')}: ${baseName(r.path)}`)
+          setArchiveJob(null)
+        }
+      } else {
+        setNote(t('در حال استخراج…'))
+        const r = await api.extract({
+          archive: archiveJob.path,
+          dest: opts.dest,
+          names: archiveJob.names ?? [],
+          password: opts.password || undefined,
+          conflict: opts.conflict,
+          subfolder: opts.subfolder,
+          symlinks: opts.symlinks,
+          opId
+        })
+        const skipped = r.skipped ? ` · ${t('{n} رد شد', { n: fa(r.skipped) })}` : ''
+        setArchiveResult(
+          r.errors.length
+            ? `${t('{n} فایل', { n: fa(r.done) })}${skipped} · ${t('{n} خطا', { n: fa(r.errors.length) })} — ${r.errors[0]}`
+            : `${t('{n} فایل', { n: fa(r.done) })}${skipped} ${getLang() === 'fa' ? '←' : '→'} ${baseName(opts.dest)}`
+        )
+        if (!r.errors.length) setNote(`${t('استخراج انجام شد')}: ${t('{n} فایل', { n: fa(r.done) })}`)
+      }
+    } finally {
+      archiveOpRef.current = null
       setArchiveBusy(false)
-      setArchiveResult(
-        r.errors.length
-          ? `${t('{n} فایل', { n: fa(r.done) })} · ${t('{n} خطا', { n: fa(r.errors.length) })} — ${r.errors[0]}`
-          : `${t('{n} فایل', { n: fa(r.done) })} ${getLang() === 'fa' ? '←' : '→'} ${baseName(opts.dest)}`
-      )
+      setArchiveProgress(null)
     }
     await Promise.all([load(0, tabOf(panes[0])), load(1, tabOf(panes[1]))])
+  }
+
+  const verifyArchiveJob = async (password: string) => {
+    if (!archiveJob) return
+    setArchiveResult(t('در حال بررسی آرشیو…'))
+    const r = await api.verifyArchive({
+      archive: archiveJob.path,
+      password: password || undefined,
+      names: archiveJob.names ?? []
+    })
+    setArchiveResult(
+      r.errors.length
+        ? `${t('{n} خطا', { n: fa(r.errors.length) })} — ${r.errors[0]}`
+        : `${t('آرشیو سالم است')} · ${t('{n} فایل', { n: fa(r.checked) })}`
+    )
+  }
+
+  const cancelArchive = () => {
+    const id = archiveOpRef.current
+    if (id) void api.cancelArchive(id)
+  }
+
+  /**
+   * A document in the pane itself (the inline-viewers preference): the file list of that pane is
+   * replaced by the viewer/editor and its back button returns to the list untouched.
+   */
+  const openDock = (kind: DockKind, p: string, pane = active) => {
+    setDockDoc({ kind, path: p, pane })
+    setGallery(null)
+    setEditor(null)
+    setEditorMax(false)
+    setPreviewOn(false)
+    setPreviewPath(null)
   }
 
   /** The editor and the gallery are both full-window modes: entering one leaves the other. */
   const openEditor = (p: string) => {
     setGallery(null)
+    if (prefs.inlineViewers) {
+      openDock('text', p)
+      return
+    }
     setEditor(p)
+  }
+
+  /**
+   * A member of the open archive has no path of its own — the pane is a virtual listing. Opening
+   * one unpacks just that file into the archive cache and shows the real file in the viewer that
+   * suits it; the pane itself stays inside the archive. Thumbnails and the side preview are off
+   * inside an archive, so this is the one way to look at a member.
+   */
+  const openExtractedFile = (p: string, ext: string): void => {
+    if (isImage(ext)) void api.app.openViewer('gallery', p)
+    else if (isVideo(ext)) void api.app.openViewer('video', p)
+    else if (isAudioFile(p)) void (prefs.musicPlayer ? api.app.openViewer('music', p) : api.open(p))
+    else if (ext === 'pdf' && prefs.pdfEditor) void api.app.openViewer('pdf', p)
+    else if (
+      enabledOfficeKind(ext, {
+        office: prefs.officeEditor,
+        odf: prefs.odfEditor,
+        csv: prefs.csvEditor
+      })
+    )
+      void api.app.openViewer('office', p)
+    else if (prefs.codeEditor && opensInCode({ dir: false, name: baseName(p) }))
+      void api.app.openViewer('code', p)
+    else if (prefs.epubReader && isEpubName(baseName(p))) void api.app.openViewer('epub', p)
+    else if (opensInEditor({ dir: false, ext })) void api.app.openViewer('editor', p)
+    else void api.open(p)
+    setNote(t('فایل فقط برای نمایش استخراج شد؛ تغییراتش در آرشیو ذخیره نمی‌شود'))
+  }
+
+  /** Unpack one archive member, then hand it to the matching viewer. */
+  const lastArchiveOpen = useRef<{ path: string; at: number } | null>(null)
+  const openArchiveMember = async (i: number, e: Entry): Promise<void> => {
+    const me = panes?.[i]
+    if (!me?.archive) return
+    // a plain click and the double-click that follows it are one intent: do not spawn two windows
+    const now = Date.now()
+    if (lastArchiveOpen.current?.path === e.path && now - lastArchiveOpen.current.at < 800) return
+    lastArchiveOpen.current = { path: e.path, at: now }
+    const name = e.path.startsWith(me.archive + '!') ? e.path.slice(me.archive.length + 1) : e.name
+    setNote(t('در حال استخراج…'))
+    const r = await api.archiveExtractOne(me.archive, name)
+    if ('error' in r) {
+      setNote(r.error)
+      return
+    }
+    openExtractedFile(r.path, (e.ext || '').toLowerCase())
+  }
+
+  /** A playlist file with the music module on: read it, fill the panel and play. */
+  const openPlaylistFile = async (path: string, pane?: number) => {
+    const r = await api.readText(path)
+    if ('error' in r) {
+      setNote(r.error)
+      return
+    }
+    const tracks = parsePlaylist(r.text, dirOf(path))
+    if (!tracks.length) {
+      setNote(t('در این پلی‌لیست قطعهٔ محلی نبود'))
+      return
+    }
+    openMusicPlaylist(tracks)
+    // the playlist is a request to see the player itself: inline it replaces the clicked pane's
+    // list, otherwise the standalone window shows the same state
+    const me = pane === undefined ? undefined : panes?.[pane]
+    if (prefs.inlineViewers && pane !== undefined && me && !me.archive && !me.virtual) {
+      openDock('music', path, pane)
+    } else {
+      void api.app.openViewer('music', path)
+    }
+    setNote(t('{n} قطعه از پلی‌لیست بارگذاری شد', { n: fa(tracks.length) }))
   }
 
   /** F4 and the context menu: images belong in the gallery, everything else in the editor. */
@@ -1577,6 +2035,10 @@ export default function App() {
     const e = entryOf(i, p)
     if (!e || e.dir) {
       setNote(t('چیزی انتخاب نشده'))
+      return
+    }
+    if (panes?.[i].archive) {
+      void openArchiveMember(i, e)
       return
     }
     if (isImage(e.ext)) openGallery(i, p)
@@ -1590,6 +2052,8 @@ export default function App() {
    */
   const followEditor = (i: number, paths: string[]) => {
     if (!editor || editorMax || paths.length !== 1) return
+    // an archive member has no real path to hand the editor; opening it unpacks a copy instead
+    if (panes?.[i].archive) return
     const target = paths[0]
     if (!target || target === editor) return
     const e = entryOf(i, target)
@@ -1598,6 +2062,14 @@ export default function App() {
 
   /** The global side preview (works in single and dual layout). */
   const openPreview = (p: string) => {
+    // the side preview cannot read a member that only exists inside a ZIP: unpack and show it
+    const me = panes?.[active]
+    const member = me?.archive ? entryOf(active, p) : undefined
+    if (me?.archive && member && !member.dir) {
+      void openArchiveMember(active, member)
+      return
+    }
+    setDockDoc(null)
     setPreviewPath(p)
     setPreviewOn(true)
   }
@@ -1624,34 +2096,158 @@ export default function App() {
   }
 
   const openEntry = (i: number, p: string) => {
+    const me = panes?.[i]
     const e =
-      panes?.[i].listing?.entries.find((x) => x.path === p) ??
-      panes?.[i].results?.find((x) => x.path === p)
+      // an archive listing synthesises folder rows, so the visible list is the first place to look
+      (me ? paneEntries(me).find((x) => x.path === p) : undefined) ??
+      me?.listing?.entries.find((x) => x.path === p) ??
+      me?.results?.find((x) => x.path === p)
     if (!e) return
     if (e.dir) {
-      go(i, e.path)
+      // inside an archive a folder is a narrower view of the same flat member list, never a load
+      if (me?.archive && p.startsWith(me.archive + '!')) openArchiveDir(i, p.slice(me.archive.length + 1))
+      else go(i, e.path)
+      return
+    }
+    // an archive member only exists inside the ZIP: unpack just this one and show the real file
+    if (me?.archive) {
+      void openArchiveMember(i, e)
+      return
+    }
+    // the optional PDF editor: its own window, or the pane itself when viewers are inline
+    if ((e.ext || '').toLowerCase() === 'pdf') {
+      if (prefs.inlineViewers) {
+        // without the editor module the built-in read-only PDF view is still a viewer
+        if (prefs.pdfEditor) openDock('pdf', e.path, i)
+        else openDock('media', e.path, i)
+        return
+      }
+      if (prefs.pdfEditor) {
+        void api.app.openViewer('pdf', e.path)
+        return
+      }
+    }
+    // the optional office/ODF/CSV modules: open in their own window, saved back into the same file
+    if (
+      !panes?.[i].archive &&
+      !isRemotePath(e.path) &&
+      enabledOfficeKind(e.ext || '', {
+        office: prefs.officeEditor,
+        odf: prefs.odfEditor,
+        csv: prefs.csvEditor
+      })
+    ) {
+      if (prefs.inlineViewers) openDock('office', e.path, i)
+      else void api.app.openViewer('office', e.path)
+      return
+    }
+    // the optional Monaco editor: programming files get their own window as well (remote paths
+    // included, since the text IPC already reads and writes them; an archive member cannot)
+    if (prefs.codeEditor && !panes?.[i].archive && opensInCode(e)) {
+      if (prefs.inlineViewers) openDock('code', e.path, i)
+      else void api.app.openViewer('code', e.path)
+      return
+    }
+    // the optional EPUB reader: bytes are read in main, so an archive member cannot be one
+    if (prefs.epubReader && !panes?.[i].archive && isEpubName(e.name)) {
+      if (prefs.inlineViewers) openDock('epub', e.path, i)
+      else void api.app.openViewer('epub', e.path)
+      return
+    }
+    // inline mode is also an «open» mode: a text/markdown file goes to the built-in editor in
+    // the pane even when the double-click preference is «run» or «preview»
+    if (prefs.inlineViewers && !panes?.[i].archive && opensInEditor(e)) {
+      openEditor(e.path)
       return
     }
     // thumbnail („gallery") view opens the viewer/editor in its own window, so the file manager
     // stays visible behind it; the list keeps the inline editor and the in-window gallery
     if (viewOf(i) === 'grid' && isImage(e.ext)) {
-      void api.app.openViewer('gallery', e.path)
+      // «open in this window» also owns the thumbnail view: the full-window gallery is in this
+      // window, the standalone one is not
+      if (prefs.inlineViewers) openGallery(i, e.path)
+      else void api.app.openViewer('gallery', e.path)
       return
     }
     if (viewOf(i) === 'grid' && opensInEditor(e)) {
-      void api.app.openViewer('editor', e.path)
+      if (prefs.inlineViewers) openEditor(e.path)
+      else void api.app.openViewer('editor', e.path)
       return
+    }
+    // inline viewers keep audio and video in the pane. Audio goes to the player (playlist + cover)
+    // when the music module is on; a bare <audio> element is the fallback, not the default.
+    if (
+      prefs.inlineViewers &&
+      !panes?.[i].archive &&
+      !panes?.[i].virtual &&
+      (isAudioFile(e.path) || isVideo(e.ext))
+    ) {
+      if (isAudioFile(e.path) && prefs.musicPlayer) {
+        openMusicPlaylist([e.path]) // the clicked track becomes the thing that plays
+        openDock('music', e.path, i)
+      } else {
+        openDock('media', e.path, i)
+      }
+      return
+    }
+    // with the player on, a media double-click belongs to the player window, never to the preview
+    if (prefs.musicPlayer && !panes?.[i].archive && !panes?.[i].virtual) {
+      // the player window replaces the side preview; an already-open panel must not keep the video
+      setPreviewOn(false)
+      setPreviewPath(null)
+      if (isPlaylistName(e.name)) {
+        void openPlaylistFile(e.path, i)
+        return
+      }
+      if (isAudioFile(e.path)) {
+        openMusicPlaylist([e.path]) // the clicked track becomes the thing that plays
+        void api.app.openViewer('music', e.path)
+        return
+      }
+      if (isVideo(e.ext)) {
+        void api.app.openViewer('video', e.path)
+        return
+      }
     }
     const action = openAction(e, prefs.doubleClick, {
       hasDefaultApp: !!prefs.defaultApps[e.ext],
-      virtual: !!panes?.[i].archive
+      virtual: !!panes?.[i].archive,
+      playlist: prefs.musicPlayer,
+      archive: prefs.archiveEnabled,
+      archiveZipMaxMB: prefs.archiveZipMaxMB
     })
     if (action === 'navigate') go(i, e.path)
     else if (action === 'archive') void openArchive(i, e.path)
     else if (action === 'preview') openPreview(e.path)
     else if (action === 'gallery') openGallery(i, e.path)
-    else if (action === 'editor') openEditor(e.path)
+    else if (action === 'editorWindow') {
+      // its own window, like the «Open in a new window» row: the panel must not keep the file too
+      setPreviewOn(false)
+      setPreviewPath(null)
+      if (prefs.inlineViewers) openEditor(e.path)
+      else void api.app.openViewer('editor', e.path)
+    }
+    else if (action === 'playlist') void openPlaylistFile(e.path, i)
     else openExternal(e.path)
+  }
+
+  /** Multi-selection «Open»: every folder earns a tab, every file goes to its default app. */
+  const openMany = (i: number, paths: string[]): void => {
+    // inside an archive one window per member would be noise; open the first file only
+    if (panes?.[i].archive) {
+      const first = paths.map((p) => entryOf(i, p)).find((e) => e && !e.dir)
+      if (first) void openArchiveMember(i, first)
+      return
+    }
+    let opened = 0
+    for (const p of paths) {
+      const e = entryOf(i, p)
+      if (!e) continue
+      opened++
+      if (e.dir) addTab(i, e.path)
+      else openExternal(e.path)
+    }
+    if (opened) setNote(t('{n} مورد باز شد', { n: fa(opened) }))
   }
 
   const loadRef = useRef(load)
@@ -1693,7 +2289,7 @@ export default function App() {
   const bookmarkTarget = (i: number): string => {
     const me = panes?.[i]
     if (!me) return ''
-    const source = me.virtual && me.results ? me.results : (me.listing?.entries ?? [])
+    const source = paneEntries(me)
     const picked = me.sel
       .map((p) => source.find((e) => e.path === p))
       .find((e) => e?.dir)
@@ -1848,8 +2444,12 @@ export default function App() {
   const entryOf = (i: number, path: string | null) => {
     const me = panes?.[i]
     if (!me || !path) return undefined
-    const source = me.virtual && me.results ? me.results : (me.listing?.entries ?? [])
-    return source.find((e) => e.path === path)
+    // the visible list first: folders inside an archive only exist there (they are synthesised)
+    return (
+      paneEntries(me).find((e) => e.path === path) ??
+      me.results?.find((e) => e.path === path) ??
+      me.listing?.entries.find((e) => e.path === path)
+    )
   }
 
   const copyText = async (text: string) => {
@@ -1882,6 +2482,18 @@ export default function App() {
 
   const dropInternal = async (paths: string[], dest: string, copy: boolean) => {
     if (!paths.length) return
+    // A folder cannot land inside itself, and moving items into the folder they already sit in is
+    // a no-op; both would queue a job that only fails after the bar had drawn progress for it.
+    if (dropIsRefused(paths, dest)) {
+      setNote(t('پوشه یا فایل را نمی‌شود داخل خودش منتقل کرد'))
+      return
+    }
+    // in place: a move is a no-op, but Explorer-style copy-in-place must still duplicate
+    if (!copy && paths.every((p) => isSamePath(dirOf(p), dest))) {
+      setNote(t('همین‌جاست — چیزی برای جابه‌جایی نیست'))
+      return
+    }
+    dragLog(`job ${copy ? 'copy' : 'move'} ${paths.length} -> ${dest}`)
     await api.jobs.start(copy ? 'copy' : 'move', paths, dest, transferOpts())
     setNote(
       t('{op} {n} مورد به {dest}', {
@@ -1894,11 +2506,20 @@ export default function App() {
 
   const dropFiles = async (files: File[], dest: string, copy: boolean) => {
     const paths = files.map((f) => api.pathForFile(f)).filter((p) => typeof p === 'string' && p)
-    if (!paths.length) return
+    if (!paths.length) {
+      const mine = lastDragPaths().length ? lastDragPaths() : dragOutPaths()
+      if (mine.length) {
+        clearDragPaths()
+        releaseDragOut()
+        await dropInternal(mine, dest, copy)
+      }
+      return
+    }
     // a native drag of our own rows comes back as `Files`: treat it as the internal move/copy
     // it was, not as a foreign copy
     const mine = lastDragPaths().length ? lastDragPaths() : dragOutPaths()
     const internal = mine.length > 0 && paths.every((p) => mine.includes(p))
+    dragLog(`files drop n=${paths.length} mine=${mine.length} internal=${internal}`)
     clearDragPaths()
     releaseDragOut()
     if (internal) {
@@ -1912,6 +2533,14 @@ export default function App() {
   const togglePreview = () => {
     if (previewOn) {
       setPreviewOn(false)
+      return
+    }
+    const me = panes?.[active]
+    // inside an archive the side panel stays off: «preview» means unpack this member and show it
+    if (me?.archive) {
+      const e = entryOf(active, me.sel[0] ?? null)
+      if (e && !e.dir) void openArchiveMember(active, e)
+      else setNote(t('یک فایل داخل آرشیو انتخاب کن'))
       return
     }
     // F3 always shows the *current* selection; a path left over from a previous preview is stale.
@@ -1942,6 +2571,7 @@ export default function App() {
         virtual: null,
         results: null,
         archive: null,
+        archiveDir: '',
         preview: null
       })
     })
@@ -2081,13 +2711,31 @@ export default function App() {
     })
 
   const pasteClipboard = async (dest: string): Promise<void> => {
-    if (!clip?.paths.length) return
-    const cut = clip.cut
-    await api.jobs.start(cut ? 'move' : 'copy', clip.paths, dest)
+    // our own Ctrl+C/Ctrl+X first, then whatever another app left on the clipboard
+    let paths = clip?.paths ?? []
+    let cut = clip?.cut ?? false
+    if (!paths.length) {
+      const outside = await api.clipboard.readFiles().catch(() => ({ paths: [], cut: false }))
+      paths = outside.paths
+      cut = outside.cut
+    }
+    if (!paths.length) {
+      setNote(t('کلیپ‌بورد فایلی ندارد'))
+      return
+    }
+    // an in-place move is a no-op; an in-place copy is how Explorer duplicates a file
+    if (!cut && paths.every((p) => isSamePath(dirOf(p), dest))) {
+      dragLog('paste in place: copy')
+    } else if (cut && (dropIsRefused(paths, dest) || paths.every((p) => isSamePath(dirOf(p), dest)))) {
+      setNote(t('همین‌جاست — چیزی برای جابه‌جایی نیست'))
+      return
+    }
+    dragLog(`paste ${cut ? 'move' : 'copy'} ${paths.length} -> ${dest}`)
+    await api.jobs.start(cut ? 'move' : 'copy', paths, dest, transferOpts())
     setNote(
       t('{op} برای {n} مورد آغاز شد', {
         op: cut ? t('انتقال') : t('کپی'),
-        n: fa(clip.paths.length)
+        n: fa(paths.length)
       })
     )
     if (cut) setClip(null)
@@ -2100,15 +2748,20 @@ export default function App() {
     const targets = me.sel
     if (!targets.length) {
       setNote(t('چیزی انتخاب نشده'))
+      dragLog(`clip ${cut ? 'cut' : 'copy'} refused: no selection`)
       return
     }
+    dragLog(`clip ${cut ? 'cut' : 'copy'} n=${targets.length}`)
     setClip({ paths: targets, cut })
-    const kind = await api.clipboard.copyFiles(targets, cut)
+    // the in-app clipboard is ready now: say so before the OS write, which can stall while another
+    // program holds the system clipboard open
     setNote(
-      kind === 'files'
-        ? t(cut ? '{n} فایل بریده شد' : '{n} فایل در کلیپ‌بورد کپی شد', { n: fa(targets.length) })
-        : t(cut ? 'مسیر {n} فایل بریده شد' : 'مسیر {n} فایل کپی شد', { n: fa(targets.length) })
+      t(cut ? '{n} فایل بریده شد' : '{n} فایل در کلیپ‌بورد کپی شد', { n: fa(targets.length) })
     )
+    const kind = await api.clipboard.copyFiles(targets, cut)
+    if (kind === 'text') {
+      setNote(t(cut ? 'مسیر {n} فایل بریده شد' : 'مسیر {n} فایل کپی شد', { n: fa(targets.length) }))
+    }
   }
 
   const openNewMenu = (anchor?: { x: number; y: number }) => {
@@ -2200,6 +2853,19 @@ export default function App() {
     const me = panes[active]
     const path = menu.path
     const tabIdx = menu.tab
+    // a member of the open archive has no real path: every «show me this file» action unpacks just
+    // that one first, instead of handing a `zip!inner` pseudo-path to a viewer
+    if (
+      me.archive &&
+      path &&
+      ['open', 'edit', 'preview', 'gallery', 'openNewWindow', 'pdfEdit', 'officeEdit', 'codeEdit', 'epubRead'].includes(id)
+    ) {
+      const e = entryOf(active, path)
+      setMenu(null)
+      if (e && !e.dir) void openArchiveMember(active, e)
+      else setNote(t('یک فایل داخل آرشیو انتخاب کن'))
+      return
+    }
     /** One note pipeline for every fill-mode child. */
     const applyWallpaper = (target: string, fillMode: WallpaperFillMode): void => {
       void api.app
@@ -2281,28 +2947,55 @@ export default function App() {
       case 'open':
         if (path) openEntry(active, path)
         break
+      case 'openAll': {
+        const targets = menuTargets(me.sel, path)
+        if (!targets.length) break
+        void openMany(active, targets)
+        break
+      }
+      case 'runAll': {
+        const targets = menuTargets(me.sel, path).filter((p) => {
+          const e = entryOf(active, p)
+          return !!e && !e.dir && api.platform !== 'win32' && ((e.mode ?? 0) & 0o111) !== 0
+        })
+        if (!targets.length) break
+        void Promise.all(targets.map((p) => api.run(p))).then((rs) => {
+          const failed = rs.filter((r) => 'error' in r).length
+          setNote(
+            failed
+              ? t('{n} مورد اجرا نشد', { n: fa(failed) })
+              : t('{n} مورد اجرا شد', { n: fa(targets.length) })
+          )
+        })
+        break
+      }
+      case 'selectAll':
+        setPanes(
+          (p) =>
+            p &&
+            patch(p, active, {
+              sel: visibleOf(active).map((e) => e.path)
+            })
+        )
+        break
+      case 'paste':
+        void pasteClipboard(curPath)
+        break
       case 'archive':
         if (path) void openArchive(active, path)
         break
-      case 'extractOther': {
-        if (!path) break
-        void (async () => {
-        const dest = tabOf(panes![1 - active])
-        const r = await api.extract(path, [], dest)
-        setNote(
-          r.errors.length
-            ? `استخراج: ${fa(r.done)} فایل، ${fa(r.errors.length)} خطا — ${r.errors[0]}`
-            : `استخراج: ${fa(r.done)} فایل به ${baseName(dest)}`
-        )
-        await load(1 - active, dest)
-        })()
+      case 'extractOther':
+        if (path) openExtract(active, path, { dest: tabOf(panes![1 - active]) })
         break
-      }
       case 'compress':
         openCompress(active)
         break
       case 'extract':
         openExtract(active, path ?? undefined)
+        break
+      case 'extractSmart':
+      case 'extractFolder':
+        if (path) void extractNow(active, path, id === 'extractSmart')
         break
       case 'quickCut':
       case 'quickCopy': {
@@ -2359,12 +3052,29 @@ export default function App() {
       case 'delete':
         void runSel(active, 'delete')
         break
-      case 'copyPath':
-        if (path) void copyText(path)
+      case 'copyPath': {
+        const targets = menuTargets(me.sel, path)
+        if (targets.length) void copyText(targets.join('\n'))
         break
+      }
       case 'symlink':
         if (path) setSymlinkFor(path)
         break
+      case 'shortcutHere':
+      case 'shortcutDesktop': {
+        // a right-click inside the selection means «all of these», otherwise just the clicked row
+        const targets = path ? (me.sel.length > 1 && me.sel.includes(path) ? me.sel : [path]) : []
+        if (!targets.length) break
+        void api.shortcut(targets, id === 'shortcutDesktop' ? 'desktop' : 'here').then((r) => {
+          setNote(
+            r.errors.length
+              ? t('میانبر ساخته نشد — {error}', { error: r.errors[0] })
+              : t('{n} میانبر ساخته شد', { n: fa(r.done) })
+          )
+          if (r.done) void load(active, tabOf(me), true)
+        })
+        break
+      }
       case 'sha':
         void shaOf(me.sel.length ? me.sel : path ? [path] : [])
         break
@@ -2408,6 +3118,29 @@ export default function App() {
       case 'reveal':
         if (path) void api.reveal(path)
         break
+      case 'run':
+        if (path) {
+          void api.run(path).then((r) => {
+            if ('error' in r) setNote(`اجرا نشد — ${r.error}`)
+          })
+        }
+        break
+      case 'shortcutFolder':
+        if (path) {
+          void api.apps.shortcutTarget(path).then((target) => {
+            // an unreadable target (a Store-app alias) still lands on the shortcut's own folder
+            selectAfterLoad.current[active] = target || null
+            go(active, dirOf(target || path))
+          })
+        }
+        break
+      case 'runAsAdmin':
+        if (path) {
+          void api.apps.runAdmin(path).then((r) => {
+            if ('error' in r) setNote(`اجرا با دسترسی مدیر انجام نشد — ${r.error}`)
+          })
+        }
+        break
       case 'terminal': {
         // a right-click on a folder opens the terminal in that folder; a file means its own
         // folder (flat/search results can live outside the tab), never the archive's fake path
@@ -2420,6 +3153,21 @@ export default function App() {
       case 'tags': {
         const targets = audioTargets(path, me.sel)
         if (targets.length) setTagEdit({ paths: targets })
+        break
+      }
+      case 'musicAdd': {
+        const files = audioTargets(path, me.sel, isAudioFile)
+        if (!files.length) break
+        // the first right-click turns the module on; it stays off (and allocates nothing) until then
+        if (!prefs.musicPlayer) {
+          updatePrefs({ musicPlayer: true })
+          // bring the saved list back first, so the new files join it instead of replacing it
+          loadMusic(prefs.musicPlaylist)
+        }
+        addMusic(files)
+        setPreviewPath(path)
+        setPreviewOn(true)
+        setNote(t('{n} فایل به پلی‌لیست موسیقی اضافه شد', { n: fa(files.length) }))
         break
       }
       case 'presets':
@@ -2517,6 +3265,18 @@ export default function App() {
         if (path) setOpenWith(path)
         else if (curPath) setOpenWith(curPath)
         break
+      case 'pdfEdit':
+        if (path) void api.app.openViewer('pdf', path)
+        break
+      case 'officeEdit':
+        if (path && !isRemotePath(path)) void api.app.openViewer('office', path)
+        break
+      case 'codeEdit':
+        if (path) void api.app.openViewer('code', path)
+        break
+      case 'epubRead':
+        if (path) void api.app.openViewer('epub', path)
+        break
       case 'openNewWindow':
         if (path) {
           const picked = entryOf(active, path)
@@ -2525,6 +3285,8 @@ export default function App() {
         break
       case 'properties':
         if (path) setPropsFor(path)
+        // blank space in the pane is the open folder, so its sheet must open too
+        else if (curPath) setPropsFor(curPath)
         break
       case 'preview':
         if (path) {
@@ -2631,6 +3393,121 @@ export default function App() {
     return [{ head: true, label: t('نشان‌ها') }, ...rows]
   }
 
+  /**
+   * Right-click inside a multi-selection. Only rows that act on the whole selection belong here,
+   * each labelled with how many items it touches: «Open with» or «Rename» of one row would quietly
+   * ignore the rest, and they are the first thing that used to be wrong with a 12-file selection.
+   */
+  const multiMenuItems = (targets: string[]): MenuItem[] => {
+    const me = panes?.[active]
+    if (!me) return []
+    const entries = targets.map((p) => entryOf(active, p)).filter((e): e is Entry => !!e)
+    const files = entries.filter((e) => !e.dir)
+    const runnable = files.filter(
+      (e) => api.platform !== 'win32' && ((e.mode ?? 0) & 0o111) !== 0
+    )
+    const remoteHere = isRemotePath(curPath) || targets.some((p) => isRemotePath(p))
+    const audioSel = remoteHere ? [] : audioTargets(null, targets)
+    const images = files.filter((e) => isImage(e.ext))
+    const n = fa(targets.length)
+
+    const operations: MenuItem[] = [
+      { id: 'copy', label: t('کپی {n} مورد به پنجرهٔ مقابل', { n }), key: 'F5', icon: <CopyIcon /> },
+      { id: 'move', label: t('انتقال {n} مورد به پنجرهٔ مقابل', { n }), key: 'F6', icon: <MoveIcon /> },
+      { id: 'batch', label: t('تغییر نام گروهی…'), icon: <RenameIcon /> },
+      ...(remoteHere || !prefs.archiveEnabled
+        ? []
+        : [
+            {
+              id: 'compress',
+              label: t('فشرده‌سازی {n} مورد…', { n }),
+              icon: <ArchiveOpenIcon />
+            } as MenuItem
+          ]),
+      { sep: true },
+      { id: 'trash', label: t('سطل بازیافت'), key: 'F8', icon: <TrashIcon /> },
+      { id: 'delete', label: t('حذف قطعی'), key: 'Shift+F8', icon: <TrashIcon />, danger: true }
+    ]
+
+    const systemItems: MenuItem[] = [
+      { id: 'copyPath', label: t('کپی مسیرها ({n})', { n }), icon: <CopyIcon /> },
+      { id: 'sha', label: 'SHA-256', icon: <GaugeIcon /> },
+      ...(remoteHere
+        ? []
+        : [
+            {
+              id: 'shortcut',
+              label: t('ساخت میانبر'),
+              icon: <LinkIcon />,
+              children: [
+                { id: 'shortcutHere', label: t('در همین پوشه'), icon: <FolderIcon /> },
+                { id: 'shortcutDesktop', label: t('روی میزکار'), icon: <MonitorIcon /> }
+              ]
+            } as MenuItem,
+            ...(targets.length === 2
+              ? [
+                  {
+                    id: 'diff',
+                    label: t('مقایسهٔ دو فایل انتخاب‌شده'),
+                    key: 'Ctrl+Shift+Z',
+                    icon: <DupeIcon />
+                  } as MenuItem
+                ]
+              : [])
+          ]),
+      { sep: true } as MenuItem,
+      { id: 'sync', label: t('همگام‌سازی با پنجرهٔ مقابل'), key: 'Ctrl+Shift+Y', icon: <SplitIcon /> } as MenuItem
+    ]
+
+    const detailItems: MenuItem[] = [
+      ...(audioSel.length
+        ? [
+            {
+              id: 'musicAdd',
+              label: t('افزودن به پلی‌لیست موسیقی ({n})', { n: fa(audioSel.length) }),
+              icon: <AudioIcon />
+            } as MenuItem
+          ]
+        : []),
+      ...(remoteHere || !images.length
+        ? []
+        : [
+            {
+              id: 'convert',
+              label: t('تبدیل تصاویر… ({n})', { n: fa(images.length) }),
+              icon: <ImageIcon />
+            } as MenuItem
+          ])
+    ]
+
+    return [
+      { head: true, label: t('{n} مورد انتخاب‌شده', { n }) },
+      { id: 'openAll', label: t('باز کردن {n} مورد', { n }), icon: <PlayIcon /> },
+      ...(runnable.length
+        ? [
+            {
+              id: 'runAll',
+              label: t('اجرای فایل‌های انتخاب‌شده'),
+              icon: <PlayIcon />
+            } as MenuItem
+          ]
+        : []),
+      { sep: true },
+      { id: 'group-operations', label: t('عملیات فایل'), icon: <CopyIcon />, children: operations },
+      { id: 'group-system', label: t('مسیر و سیستم'), icon: <DriveIcon />, children: systemItems },
+      ...(detailItems.length
+        ? [
+            {
+              id: 'group-details',
+              label: t('برچسب و جزئیات'),
+              icon: <StarIcon />,
+              children: detailItems
+            } as MenuItem
+          ]
+        : [])
+    ]
+  }
+
   const menuItems = (path: string | null): MenuItem[] => {
     const me = panes?.[active]
     if (!me) return []
@@ -2713,6 +3590,7 @@ export default function App() {
           children: buildNewMenuItems(true)
         },
         { id: 'refresh', label: t('نوسازی'), key: 'F3', icon: <RefreshIcon /> },
+        { id: 'selectAll', label: t('انتخاب همه'), key: 'Ctrl+A', icon: <GridIcon /> },
         ...folderOpenWith,
         ...(remoteHere
           ? []
@@ -2720,23 +3598,28 @@ export default function App() {
               { sep: true } as MenuItem,
               { id: 'terminal', label: t('ترمینال اینجا'), key: 'Ctrl+Alt+T', icon: <TerminalIcon /> } as MenuItem,
               { sep: true } as MenuItem,
-              { id: 'flat', label: t('نمای تخت'), icon: <LayersIcon /> } as MenuItem,
               { id: 'dupes', label: t('فایل‌های تکراری'), icon: <GaugeIcon /> } as MenuItem
             ]),
-        // sync understands remote endpoints, so it is offered here even when the folder is remote
-        { id: 'sync', label: t('همگام‌سازی با پنجرهٔ مقابل'), key: 'Ctrl+Shift+Y', icon: <SplitIcon /> } as MenuItem,
         { id: 'size', label: t('اندازهٔ این پوشه'), key: 'F9', icon: <GaugeIcon /> },
         ...(remoteHere
           ? []
           : [
-              { id: 'breakdown', label: t('نمودار محتوای پوشه…'), icon: <PieIcon /> } as MenuItem,
-              { id: 'look', label: t('آیکون این پوشه'), icon: <PaletteIcon /> } as MenuItem
+              { id: 'flat', label: t('نمای تخت'), icon: <LayersIcon /> } as MenuItem,
+              { id: 'breakdown', label: t('نمودار محتوای پوشه…'), icon: <PieIcon /> } as MenuItem
             ]),
         { id: 'columns', label: t('ستون‌ها و اطلاعات…'), icon: <LayersIcon /> },
+        // the blank area is the open folder itself: its own sheet, not «nothing selected»
+        { id: 'properties', label: t('ویژگی‌های این پوشه…'), key: 'Alt+Enter', icon: <InfoIcon /> },
+        // sync understands remote endpoints, so it is offered here even when the folder is remote
+        { sep: true },
+        { id: 'sync', label: t('همگام‌سازی با پنجرهٔ مقابل'), key: 'Ctrl+Shift+Y', icon: <SplitIcon /> } as MenuItem,
         { sep: true },
         { id: 'tabNew', label: t('تب نو'), icon: <PlusIcon /> }
       ]
     }
+    // a right-click inside the selection is a right-click on every selected row
+    const selection = menuTargets(me.sel, path)
+    if (selection.length > 1) return multiMenuItems(selection)
     const matchingCustom = entry
       ? (prefs.customCommands ?? []).filter((cmd) => matchCustomCommand(cmd, entry.path, entry.dir))
       : []
@@ -2766,10 +3649,74 @@ export default function App() {
       icon: <PlayIcon />,
       children: openWithChildren
     }
+    // every playable format, not just the writable mp3: this feeds the music player's playlist
+    const musicSel = remoteHere ? [] : audioTargets(path, me.sel, isAudioFile)
+    // the exec bit is the one «can this run?» every Unix file carries; Windows uses the extension instead
+    const runnable =
+      !!entry && !entry.dir && api.platform !== 'win32' && ((entry.mode ?? 0) & 0o111) !== 0
+    // a program is what «send a shortcut to the desktop» is actually for; the rows say so
+    const program = !!entry && !entry.dir && isProgramName(entry.name)
+    // a shortcut is something you create, so it lives inside «New», not among the open/run rows
+    const shortcutItem: MenuItem | null = remoteHere
+      ? null
+      : {
+          id: 'shortcut',
+          label: t('ساخت میانبر'),
+          icon: <LinkIcon />,
+          children: [
+            {
+              id: 'shortcutHere',
+              label: program ? t('ساخت میانبر کنار برنامه') : t('در همین پوشه'),
+              icon: <FolderIcon />
+            },
+            {
+              id: 'shortcutDesktop',
+              label: program ? t('ارسال میانبر به میزکار') : t('روی میزکار'),
+              icon: <MonitorIcon />
+            }
+          ]
+        }
+
+    // The two direct extract layouts sit at the top level: a right-click on an archive is a
+    // request to unpack it, not to open a dialog that asks the same question again. «Browse
+    // archive» leads them: with «Gallery» double-click the preview only lists the entries, so
+    // this row is the one place that actually enters the archive.
+    const extractQuick: MenuItem[] =
+      prefs.archiveEnabled && !remoteHere && !me.archive && entry && !entry.dir && isArchiveName(entry.name)
+        ? [
+            { id: 'archive', label: t('مرور آرشیو'), icon: <ArchiveOpenIcon /> },
+            { id: 'extractSmart', label: t('استخراج هوشمند'), icon: <ArchiveOpenIcon /> },
+            {
+              id: 'extractFolder',
+              label: t('استخراج به پوشهٔ «{name}»', { name: archiveStemName(entry.name) }),
+              icon: <ArchiveOpenIcon />
+            }
+          ]
+        : []
 
     const entryMenu: MenuItem[] = [
-      { id: 'open', label: entry?.dir ? t('باز کردن') : t('اجرا کردن'), icon: <PlayIcon /> },
-      ...(entry && !entry.dir && (isImage(entry.ext) || opensInEditor(entry))
+      {
+        id: 'open',
+        // on Linux/macOS an executable gets its own «Run» row, so this one stays plain «Open»
+        label: entry?.dir || runnable ? t('باز کردن') : t('اجرا کردن'),
+        icon: <PlayIcon />
+      },
+      // «Open» and «Open with…» are one pair: nothing is allowed between them
+      openWithItem,
+      // the exec bit is the permission: run the file as itself, even when it is no script/AppImage
+      ...(entry && runnable
+        ? [{ id: 'run', label: t('اجرا'), icon: <PlayIcon /> } as MenuItem]
+        : []),
+      // Windows: a `Run` on an installer or a tool often needs elevation, and only the shell can ask
+      ...(entry && !entry.dir && api.platform === 'win32' && /\.(exe|msi)$/i.test(entry.name)
+        ? [{ id: 'runAsAdmin', label: t('اجرا با دسترسی مدیر'), icon: <PlayIcon /> } as MenuItem]
+        : []),
+      // Windows: a shortcut's own folder is usually the Desktop, so its target's folder is the useful one
+      ...(entry && !entry.dir && api.platform === 'win32' && /\.lnk$/i.test(entry.name)
+        ? [{ id: 'shortcutFolder', label: t('باز کردن پوشهٔ مقصد'), icon: <FolderIcon /> } as MenuItem]
+        : []),
+      // images open in the standalone window; a text file opens in the editor itself, so it gets no row
+      ...(entry && !entry.dir && isImage(entry.ext)
         ? [
             {
               id: 'openNewWindow',
@@ -2778,9 +3725,44 @@ export default function App() {
             } as MenuItem
           ]
         : []),
-      openWithItem,
       { id: 'preview', label: t('پیش‌نمایش'), icon: <PreviewIcon /> },
-      { id: 'properties', label: t('ویژگی‌ها…'), key: 'Alt+Enter', icon: <InfoIcon /> },
+      ...(prefs.pdfEditor && entry && !entry.dir && (entry.ext || '').toLowerCase() === 'pdf'
+        ? [{ id: 'pdfEdit', label: t('ویرایش PDF…'), icon: <DocIcon /> } as MenuItem]
+        : []),
+      ...(entry &&
+      !entry.dir &&
+      !isRemotePath(entry.path) &&
+      enabledOfficeKind(entry.ext || '', {
+        office: prefs.officeEditor,
+        odf: prefs.odfEditor,
+        csv: prefs.csvEditor
+      })
+        ? [{ id: 'officeEdit', label: t('ویرایش سند آفیس…'), icon: <DocIcon /> } as MenuItem]
+        : []),
+      ...(prefs.codeEditor && entry && opensInCode(entry)
+        ? [{ id: 'codeEdit', label: t('ویرایش کد…'), icon: <CodeIcon /> } as MenuItem]
+        : []),
+      ...(prefs.epubReader && entry && !entry.dir && isEpubName(entry.name)
+        ? [{ id: 'epubRead', label: t('خواندن کتاب (EPUB)…'), icon: <DocIcon /> } as MenuItem]
+        : []),
+      ...(extractQuick.length
+        ? ([{ sep: true }, ...extractQuick, { sep: true }] as MenuItem[])
+        : []),
+      ...(musicSel.length
+        ? [
+            {
+              id: 'musicAdd',
+              label: prefs.musicPlayer
+                ? musicSel.length > 1
+                  ? t('افزودن به پلی‌لیست موسیقی ({n})', { n: fa(musicSel.length) })
+                  : t('افزودن به پلی‌لیست موسیقی')
+                : t('پخش‌کنندهٔ موسیقی — افزودن و پخش'),
+              icon: <AudioIcon />
+            } as MenuItem
+          ]
+        : []),
+      // a shortcut is something you create, so it belongs inside «New»; for a program the two rows
+      // say what they make, because «in this folder» reads like a copy of the program itself
       ...(entry?.dir && !remoteHere
         ? [
             { id: 'terminal', label: t('ترمینال اینجا'), key: 'Ctrl+Alt+T', icon: <TerminalIcon /> } as MenuItem,
@@ -2815,7 +3797,7 @@ export default function App() {
     ]
 
     const archiveItems: MenuItem[] =
-      !remoteHere && entry && !entry.dir && isArchiveName(entry.name)
+      prefs.archiveEnabled && !remoteHere && entry && !entry.dir && isArchiveName(entry.name)
         ? [
             { id: 'archive', label: t('مرور آرشیو'), icon: <ArchiveOpenIcon /> },
             { id: 'extract', label: t('استخراج…'), icon: <ArchiveOpenIcon /> },
@@ -2836,7 +3818,9 @@ export default function App() {
       ...(me.sel.length > 1
         ? [{ id: 'batch', label: t('تغییر نام گروهی…'), icon: <RenameIcon /> } as MenuItem]
         : []),
-      ...(remoteHere ? [] : [{ id: 'compress', label: t('فشرده‌سازی…'), icon: <ArchiveOpenIcon /> } as MenuItem]),
+      ...(remoteHere || !prefs.archiveEnabled
+        ? []
+        : [{ id: 'compress', label: t('فشرده‌سازی…'), icon: <ArchiveOpenIcon /> } as MenuItem]),
       { sep: true },
       { id: 'trash', label: t('سطل بازیافت'), key: 'F8', icon: <TrashIcon /> },
       { id: 'delete', label: t('حذف قطعی'), key: 'Shift+F8', icon: <TrashIcon />, danger: true }
@@ -2914,7 +3898,10 @@ export default function App() {
                   label: `اجرای «${name}»`,
                   icon: <PlayIcon />
                 }) as MenuItem
-            )
+            ),
+            { sep: true } as MenuItem,
+            { id: 'exportCsv', label: t('صدور فهرست (CSV)'), icon: <DocIcon /> } as MenuItem,
+            { id: 'exportPdf', label: t('صدور فهرست (PDF)'), icon: <PdfIcon /> } as MenuItem
           ])
     ]
 
@@ -2949,7 +3936,10 @@ export default function App() {
         id: 'newMenu',
         label: t('جدید'),
         icon: <PlusIcon />,
-        children: buildNewMenuItems(true)
+        children: [
+          ...buildNewMenuItems(true),
+          ...(shortcutItem ? ([{ sep: true }, shortcutItem] as MenuItem[]) : [])
+        ]
       },
       {
         id: 'group-operations',
@@ -2975,19 +3965,9 @@ export default function App() {
         icon: <StarIcon />,
         children: detailItems
       },
-      ...(remoteHere
-        ? []
-        : ([
-            {
-              id: 'group-export',
-              label: t('خروجی فهرست'),
-              icon: <DocIcon />,
-              children: [
-                { id: 'exportCsv', label: t('صدور فهرست (CSV)'), icon: <DocIcon /> },
-                { id: 'exportPdf', label: t('صدور فهرست (PDF)'), icon: <PdfIcon /> }
-              ]
-            }
-          ] as MenuItem[]))
+      // the entry's own sheet is the last row
+      { sep: true },
+      { id: 'properties', label: t('ویژگی‌ها…'), key: 'Alt+Enter', icon: <InfoIcon /> }
     ]
   }
 
@@ -3045,7 +4025,8 @@ export default function App() {
 
   /** The extra circle beside the colours opens the folder's colour/icon sheet. */
   const swatchAction = (): { title: string; icon: React.ReactNode; onClick(): void } | undefined => {
-    const dirs = colorTargets().filter((p) => entryOf(active, p)?.dir)
+    // blank space is the open folder itself and has no row in its own listing, so it counts as a dir
+    const dirs = colorTargets().filter((p) => (menu?.path ? entryOf(active, p)?.dir : true))
     if (!dirs.length) return undefined
     return {
       title: t('انتخاب آیکون پوشه'),
@@ -3074,18 +4055,20 @@ export default function App() {
     const me = panes?.[i]
     if (!me) return []
     const s = sortOf(i)
-    return orderEntries(
-      me.virtual && me.results ? me.results : (me.listing?.entries ?? []),
-      s.key,
-      s.asc,
-      me.filter,
-      prefs.foldersFirst
-    )
+    return orderEntries(paneEntries(me), s.key, s.asc, me.filter, prefs.foldersFirst)
   }
 
   const imagesOf = (i: number) => sourceOf(i).filter((e) => !e.dir && isImage(e.ext))
 
   const openGallery = (i: number, path?: string) => {
+    const me = panes?.[i]
+    // inside an archive there are no readable thumbs: unpack the picked member and show that
+    if (me?.archive) {
+      const e = entryOf(i, path ?? me.sel[0] ?? null)
+      if (e && !e.dir) void openArchiveMember(i, e)
+      else setNote(t('یک فایل داخل آرشیو انتخاب کن'))
+      return
+    }
     const images = imagesOf(i)
     if (!images.length) return
     const start = path ?? panes?.[i].sel[0] ?? images[0].path
@@ -3109,7 +4092,7 @@ export default function App() {
   }
 
   const exitVirtual = (i: number) =>
-    setPanes((p) => p && patch(p, i, { virtual: null, results: null, archive: null, sel: [] }))
+    setPanes((p) => p && patch(p, i, { virtual: null, results: null, archive: null, archiveDir: '', sel: [] }))
 
   const openRename = (i: number) => {
     if (!panes) return
@@ -3126,11 +4109,10 @@ export default function App() {
   const visibleOf = (i: number) => {
     const pane = panes?.[i]
     if (!pane) return []
-    const source = pane.virtual && pane.results ? pane.results : (pane.listing?.entries ?? [])
     // must match Pane exactly (pins, labels, ratings): the keyboard cursor indexes into this list
     const s = sortOf(i)
     return orderEntries(
-      source,
+      paneEntries(pane),
       s.key,
       s.asc,
       pane.filter,
@@ -3171,20 +4153,78 @@ export default function App() {
       navAnchor.current = path
       setPanes((p) => p && patch(p, active, { sel: [path] }))
     }
-    if (previewOn) setPreviewPath(path)
+    if (previewOn && !panes?.[active]?.archive) setPreviewPath(path)
     followEditor(active, [path])
     setReveal((r) => ({ pane: active, path, tick: r.tick + 1 }))
   }
+
+  /**
+   * With the side preview open, the arrows keep walking the file list even when the focus is on a
+   * preview control (the video player, the PDF canvas, an audio element). Those components handle
+   * arrows for themselves; in the file manager the same keys mean «next/previous file», and the
+   * capture phase runs before their handlers. A text field still keeps its own arrows.
+   */
+  useEffect(() => {
+    if (!previewOn || dockDoc) return
+    const onNav = (ev: KeyboardEvent): void => {
+      const el = ev.target as HTMLElement | null
+      const typing =
+        !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)
+      if (typing || ev.ctrlKey || ev.metaKey || ev.altKey) return
+      if (
+        editor ||
+        gallery ||
+        menu ||
+        columnMenu ||
+        marksMenu ||
+        markRowMenu ||
+        cloudRowMenu ||
+        sortMenu ||
+        settingsOpen ||
+        openWith ||
+        propsFor ||
+        breakdownFor ||
+        confirmAsk ||
+        syncOpen ||
+        drivesPageOpen
+      )
+        return
+      const straight: Record<string, NavMove> = {
+        ArrowUp: 'up',
+        ArrowDown: 'down',
+        PageUp: 'pageUp',
+        PageDown: 'pageDown',
+        Home: 'first',
+        End: 'last'
+      }
+      let move = straight[ev.key]
+      if (
+        !move &&
+        (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') &&
+        viewOf(active) !== 'list'
+      ) {
+        move = sidewaysMove(ev.key, document.documentElement.dir === 'rtl')
+      }
+      if (!move) return
+      ev.preventDefault()
+      ev.stopPropagation()
+      typedBuf.current = ''
+      moveSel(move, ev.shiftKey)
+    }
+    window.addEventListener('keydown', onNav, true)
+    return () => window.removeEventListener('keydown', onNav, true)
+    // the closure reads the current pane/preview state; re-registering is cheaper than stale keys
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [previewOn, dockDoc, active, panes])
 
   /**
    * Open the sync workspace for the two panes. The pill's direction is written into prefs so the
    * next open (and the saved job) starts from the same choice; the workspace still owns the run.
    */
   const openSync = (mode?: SyncMode) => {
-    if (prefs.layout !== 'dual') {
-      setNote(t('همگام‌سازی در نمای دوپنجره کار می‌کند'))
-      return
-    }
+    // «Sync with the other pane» is a two-pane job: in the single view, reveal the other pane
+    // instead of a dead-end note. The pane keeps whatever folder it already had.
+    if (prefs.layout !== 'dual') updatePrefs({ layout: 'dual' })
     // pane 0 is «left» and pane 1 is «right», whatever pane the user clicked last
     const left = tabOf(panes![0])
     const right = tabOf(panes![1])
@@ -3215,6 +4255,23 @@ export default function App() {
     setDiff({ a, b, result: r })
   }
 
+  /**
+   * Removing a cloud: the binding goes first; the account and its keyring entry only when no other
+   * binding still uses it — otherwise a second folder on the same Google Drive would be orphaned.
+   */
+  const removeCloud = async (b: CloudBinding): Promise<void> => {
+    try {
+      await api.cloud.bindingRemove(b.id)
+      const after = await api.cloud.list()
+      if (!after.bindings.some((x) => x.accountId === b.accountId)) await api.cloud.accountRemove(b.accountId)
+      setClouds(await api.cloud.list())
+      setNote(t('ابر حذف شد'))
+    } catch (e) {
+      setNote(String((e as Error)?.message ?? e))
+      void api.cloud.list().then(setClouds, () => undefined)
+    }
+  }
+
   const RUN: Record<CommandId, () => void> = {
     newItem: () => openNewMenu(),
     sync: () => void openSync(),
@@ -3241,6 +4298,28 @@ export default function App() {
     refresh: () => void load(active, tabOf(panes![active])),
     up: () => up(active),
     previewPane: togglePreview,
+    music: () => {
+      // the command doubles as the switch: it turns the module on and shows the panel
+      if (!prefs.musicPlayer) updatePrefs({ musicPlayer: true })
+      if (musicState().open) closeMusic()
+      else openMusicPanel()
+      setPreviewOn(true)
+    },
+    videoWindow: () => {
+      const picked = panes![active].sel[0]
+      const sel = picked ? entryOf(active, picked) : null
+      const target =
+        sel && !sel.dir && isVideo(sel.ext)
+          ? sel
+          : visibleOf(active).find((e) => !e.dir && isVideo(e.ext))
+      if (!target) {
+        setNote(t('ویدیویی در این پوشه نیست'))
+        return
+      }
+      setPreviewOn(false)
+      setPreviewPath(null)
+      void api.app.openViewer('video', target.path)
+    },
     gallery: () => openGallery(active),
     flat: () => void runFlat(active),
     dupes: () => void runDupes(active),
@@ -3260,6 +4339,8 @@ export default function App() {
       ),
     addressBar: () => setAddrTicks((ticks) => ticks.map((n, j) => (j === active ? n + 1 : n))),
     toggleView: () => setView(cycleView(viewOf(active))),
+    zoomIn: () => updatePrefs({ tileSize: Math.min(240, prefs.tileSize + 8) }),
+    zoomOut: () => updatePrefs({ tileSize: Math.max(80, prefs.tileSize - 8) }),
     toggleLayout: () => updatePrefs({ layout: prefs.layout === 'dual' ? 'single' : 'dual' }),
     terminal: () => {
       if (remoteGuard(tabOf(panes![active]))) return
@@ -3315,7 +4396,8 @@ export default function App() {
     },
     look: () => void openFolderLook(active),
     properties: () => {
-      const p = panes![active].sel[0]
+      // nothing selected = the folder that is open, same as right-clicking its blank area
+      const p = panes![active].sel[0] ?? tabOf(panes![active])
       if (p) setPropsFor(p)
     },
     prefs: () => setSettingsOpen(true),
@@ -3495,6 +4577,24 @@ export default function App() {
       const typing =
         !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)
       if (!panes) return
+      // Diagnostics for the Ctrl/Cmd chords (copy/cut/paste): shows whether the key arrives at all
+      // and which open surface could be swallowing it.
+      if ((ev.ctrlKey || ev.metaKey) && ev.key) {
+        const open = [
+          editor && 'editor',
+          gallery && 'gallery',
+          menu && 'menu',
+          columnMenu && 'columnMenu',
+          marksMenu && 'marksMenu',
+          settingsOpen && 'settings',
+          propsFor && 'props',
+          syncOpen && 'sync'
+        ].filter(Boolean)
+        dragLog(
+          `key ${ev.ctrlKey ? 'Ctrl' : 'Cmd'}+${ev.key} target=${el?.tagName ?? '-'} ` +
+            `typing=${typing} open=${open.join(',') || '-'}`
+        )
+      }
       if (confirmAsk) {
         if (ev.key === 'Enter') {
           ev.preventDefault()
@@ -3511,7 +4611,15 @@ export default function App() {
         return
       }
       // a modal owns the keyboard: deleting behind the properties sheet would be invisible
-      if (editor || gallery || menu || columnMenu || marksMenu || markRowMenu || sortMenu || settingsOpen || openWith || propsFor || breakdownFor || confirmAsk || syncOpen) return
+      // an inline viewer owns the pane: file shortcuts must not act on the list hidden behind it
+      if (dockDoc) {
+        if (ev.key === 'Escape' && !typing) {
+          ev.preventDefault()
+          setDockDoc(null)
+        }
+        return
+      }
+      if (editor || gallery || menu || columnMenu || marksMenu || markRowMenu || cloudRowMenu || sortMenu || settingsOpen || openWith || propsFor || breakdownFor || confirmAsk || syncOpen) return
       // the drives page owns its own controls; file-manager shortcuts must not operate on a pane
       // that is currently hidden behind it.
       if (drivesPageOpen) {
@@ -3579,7 +4687,8 @@ export default function App() {
             jump(active, 1)
             return
           case 'properties': {
-            const p = me.sel[me.sel.length - 1]
+            // nothing selected = the folder that is open, same as right-clicking its blank area
+            const p = me.sel[me.sel.length - 1] ?? tabOf(me)
             if (p) setPropsFor(p)
             return
           }
@@ -3659,19 +4768,21 @@ export default function App() {
         moveSel(move, ev.shiftKey)
         return
       }
-      // In a grid (or the compact grid) the plain left/right keys walk the cells like up/down;
-      // in a list a horizontal key has no cell to move to and stays free.
-      if (!appModifier(ev) && (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') && viewOf(active) !== 'list') {
+      // ←/→ walk the cells of a grid/compact pane; a list keeps them free (Alt+←/→ is history).
+      const sideways = (key: string): NavMove =>
+        sidewaysMove(key as 'ArrowLeft' | 'ArrowRight', document.documentElement.dir === 'rtl')
+      const sideKey = ev.key === 'ArrowLeft' || ev.key === 'ArrowRight'
+      if (!appModifier(ev) && sideKey && viewOf(active) !== 'list') {
         ev.preventDefault()
         typedBuf.current = ''
-        moveSel(ev.key === 'ArrowLeft' ? 'left' : 'right', ev.shiftKey)
+        moveSel(sideways(ev.key), ev.shiftKey)
         return
       }
-      if (appModifier(ev) && (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight')) {
+      if (appModifier(ev) && sideKey) {
         // in a grid the arrows walk the cells; in a list they do what Krusader does: up / open
         if (viewOf(active) !== 'list') {
           ev.preventDefault()
-          moveSel(ev.key === 'ArrowLeft' ? 'left' : 'right', ev.shiftKey)
+          moveSel(sideways(ev.key), ev.shiftKey)
           return
         }
         ev.preventDefault()
@@ -3701,9 +4812,11 @@ export default function App() {
         setPanes((p) => p && patch(p, active, { sel: [], filter: '' }))
         return
       }
-      if (ev.ctrlKey && /^[1-9]$/.test(ev.key)) {
+      // Ctrl+1…9 switches tabs; the digit is read by position so a Persian layout's «۱» works
+      const tabDigit = /^[1-9]$/.test(ev.key) ? ev.key : physicalKey(ev.code)
+      if (ev.ctrlKey && /^[1-9]$/.test(tabDigit)) {
         ev.preventDefault()
-        jumpTab(Number(ev.key) - 1)
+        jumpTab(Number(tabDigit) - 1)
         return
       }
 
@@ -3745,6 +4858,7 @@ export default function App() {
       for (const c of COMMANDS) {
         const accel = prefs.shortcuts[c.id] ?? c.key
         if (!accel || !matchAccel(accel, ev)) continue
+        dragLog(`accel ${accel} -> ${c.id}`)
         ev.preventDefault()
         RUN[c.id]()
         return
@@ -3807,6 +4921,15 @@ export default function App() {
     return source.filter((e) => me.sel.includes(e.path)).reduce((n, e) => n + e.size, 0)
   })()
   const running = jobs.filter((j) => j.state === 'running' || j.state === 'paused').length
+  const liveJobs = jobs.filter(isLiveJob)
+  // dialog first (the Windows default); «پس‌زمینه» falls back to the strip for this run only
+  const dialogOn = prefs.jobsDisplay === 'dialog' && liveJobs.length > 0 && !progressMin
+  // in dialog mode the strip is opt-in: nothing pops up at the bottom on its own
+  const syncLive = !!syncProgress && syncProgress.state === 'running'
+  const stripOn =
+    prefs.jobsDisplay === 'strip'
+      ? jobs.length > 0 || syncLive
+      : (jobsStripOpen && jobs.length > 0) || syncLive
   // one cloud run at a time; the footer shows it wherever the user is
   const cloudRun = clouds?.status.find((st) => st.progress) ?? null
   const selEntry =
@@ -3823,22 +4946,87 @@ export default function App() {
   // sides do not sit at different heights
   const forceTabStrip =
     prefs.layout === 'dual' && !sideOpen && panes.some((p) => p.tabs.length > 1)
+  // vertical tabs are a single-pane arrangement: in dual layout each pane keeps its own strip
+  const tabsInSidebar = prefs.tabsVertical && prefs.layout === 'single'
+  const dockContent = dockDoc ? (
+    <Suspense fallback={<div className="preview-empty">{t('در حال بارگذاری…')}</div>}>
+      {dockDoc.kind === 'pdf' ? (
+        <DockPdf path={dockDoc.path} docked onClose={() => setDockDoc(null)} />
+      ) : dockDoc.kind === 'office' ? (
+        <DockOffice path={dockDoc.path} docked onClose={() => setDockDoc(null)} />
+      ) : dockDoc.kind === 'code' ? (
+        <DockCode path={dockDoc.path} docked onClose={() => setDockDoc(null)} />
+      ) : dockDoc.kind === 'epub' ? (
+        <DockEpub path={dockDoc.path} docked onClose={() => setDockDoc(null)} />
+      ) : dockDoc.kind === 'music' ? (
+        <DockMusic docked onClose={() => setDockDoc(null)} onNote={setNote} />
+      ) : dockDoc.kind === 'media' ? (
+        <PreviewPanel
+          entry={entryOf(dockDoc.pane, dockDoc.path) ?? null}
+          docked
+          maxKB={prefs.previewMaxKB}
+          pdfEditor={prefs.pdfEditor}
+          officeEditor={prefs.officeEditor}
+          odfEditor={prefs.odfEditor}
+          csvEditor={prefs.csvEditor}
+          theme={theme}
+          onOpen={(p) => openExternal(p)}
+          archiveEnabled={prefs.archiveEnabled}
+          onBrowseArchive={(p) => {
+            setDockDoc(null)
+            void openArchive(dockDoc.pane, p)
+          }}
+          onClose={() => setDockDoc(null)}
+          onNote={setNote}
+        />
+      ) : (
+        <Editor
+          key="editor-inline"
+          path={dockDoc.path}
+          theme={theme}
+          docked
+          onClose={() => setDockDoc(null)}
+          onNote={setNote}
+          onSaved={() => void load(dockDoc.pane, tabOf(panes![dockDoc.pane]))}
+          pdfSplit={prefs.pdfSplit}
+          onPdfSplit={(share) => updatePrefs({ pdfSplit: share })}
+        />
+      )}
+    </Suspense>
+  ) : null
+
   const sideContent = editor && !editorMax ? (
     <Editor
       key="editor-dock"
       path={editor}
       theme={theme}
       docked
+      readMarkdown
       onToggleMax={() => setEditorMax(true)}
       onClose={() => setEditor(null)}
       onNote={setNote}
       onSaved={() => void load(active, tabOf(panes![active]))}
+      pdfSplit={prefs.pdfSplit}
+      onPdfSplit={(share) => updatePrefs({ pdfSplit: share })}
     />
   ) : previewOn && !gallery && !editorMax && !settingsOpen ? (
     <PreviewPanel
       entry={entryOf(active, previewPath) ?? null}
       maxKB={prefs.previewMaxKB}
+      pdfEditor={prefs.pdfEditor}
+      officeEditor={prefs.officeEditor}
+      odfEditor={prefs.odfEditor}
+      csvEditor={prefs.csvEditor}
+      theme={theme}
       onOpen={(p) => openExternal(p)}
+      archiveEnabled={prefs.archiveEnabled}
+      // the panel belongs to the active pane, so «Browse archive» replaces that pane's listing
+      // and closes the preview — otherwise it would sit empty on the archive's own entry
+      onBrowseArchive={(p) => {
+        setPreviewOn(false)
+        setPreviewPath(null)
+        void openArchive(active, p)
+      }}
       onClose={() => setPreviewOn(false)}
       onNote={setNote}
     />
@@ -3850,10 +5038,19 @@ export default function App() {
   const syncDir: SyncMode = syncOpen
     ? (prefs.syncPairDirs[pairKey(syncOpen.left, syncOpen.right)] ?? syncJob?.direction ?? 'ltr')
     : 'ltr'
-  const toolbarDisabled: CommandId[] =
-    isRemotePath(curPath)
-      ? (['flat', 'dupes', 'diff', 'compress', 'extract', 'terminal', 'look', 'saveFormat', 'indexSizes'] as CommandId[])
-      : []
+  const remoteOff: CommandId[] = isRemotePath(curPath)
+    ? ['flat', 'dupes', 'diff', 'compress', 'extract', 'terminal', 'look', 'saveFormat', 'indexSizes']
+    : []
+  // zoom only has a visible effect on the grid's tiles
+  const gridOff: CommandId[] = activeView === 'grid' ? [] : ['zoomIn', 'zoomOut']
+  const toolbarDisabled: CommandId[] = [...remoteOff, ...gridOff]
+  // commands whose meaning is the other pane: pointless while only one pane is on screen
+  const dualOnly: CommandId[] = ['copy', 'move', 'sync']
+  const barItems = (prefs.toolbar as CommandId[]).filter(
+    (id) => prefs.layout === 'dual' || !dualOnly.includes(id)
+  )
+  const barDisabledReason = (id: CommandId) =>
+    id === 'zoomIn' || id === 'zoomOut' ? t('فقط در نمای شبکه') : undefined
   const runBarCommand = (id: CommandId, anchor?: { x: number; y: number }) => {
     if (id === 'newItem') openNewMenu(anchor)
     else RUN[id]?.()
@@ -3870,6 +5067,8 @@ export default function App() {
           onClose={() => setEditor(null)}
           onNote={setNote}
           onSaved={() => void load(active, tabOf(panes![active]))}
+          pdfSplit={prefs.pdfSplit}
+          onPdfSplit={(share) => updatePrefs({ pdfSplit: share })}
         />
       )}
       <header
@@ -3897,10 +5096,11 @@ export default function App() {
         {!drivesPageOpen && !prefs.toolbarVisible && prefs.toolbar.length > 0 && (
           <CommandBar
             collapsed
-            items={prefs.toolbar as CommandId[]}
+            items={barItems}
             mode={prefs.toolbarMode}
             shortcuts={prefs.shortcuts}
             disabled={toolbarDisabled}
+            disabledReason={barDisabledReason}
             onRun={runBarCommand}
           />
         )}
@@ -3952,6 +5152,26 @@ export default function App() {
         >
           {hidden ? <EyeIcon /> : <EyeOffIcon />}
         </button>
+        {prefs.headerSystemSettings &&
+          (api.platform === 'win32' ? (
+            <button
+              className="tb"
+              title={t('کنترل پنل ویندوز')}
+              onClick={() => void api.openControlPanel()}
+            >
+              <ControlPanelIcon />
+            </button>
+          ) : (
+            sysSettings && (
+              <button
+                className="tb"
+                title={t('تنظیمات سیستم')}
+                onClick={() => void api.openSystemSettings()}
+              >
+                <ControlPanelIcon />
+              </button>
+            )
+          ))}
         <button
           className={'tb' + (settingsOpen ? ' on' : '')}
           title={t(t('تنظیمات'))}
@@ -3981,11 +5201,12 @@ export default function App() {
 
       {!drivesPageOpen && prefs.toolbarVisible && prefs.toolbar.length > 0 && (
         <CommandBar
-          items={prefs.toolbar as CommandId[]}
+          items={barItems}
           mode={prefs.toolbarMode}
           variant={prefs.toolbarStyle}
           shortcuts={prefs.shortcuts}
           disabled={toolbarDisabled}
+          disabledReason={barDisabledReason}
           onRun={runBarCommand}
         />
       )}
@@ -4025,6 +5246,7 @@ export default function App() {
             })
           }}
           onChange={updatePrefs}
+          onAbout={() => setAboutOpen(true)}
           onClose={() => {
             setSettingsOpen(false)
             setPrefsOpenPage(null)
@@ -4037,6 +5259,27 @@ export default function App() {
           <>
             <Sidebar
               style={{ width: prefs.sidebarWidth }}
+              tabsSlot={
+                tabsInSidebar ? (
+                  <TabStrip
+                    pane={panes[active]}
+                    active
+                    iconSet={iconSetFor()}
+                    showTabIcons={prefs.tabIcons}
+                    tabIcons={tabIcons}
+                    tabColors={prefs.tabColors}
+                    middleClickClosesTab={prefs.middleClickClosesTab}
+                    showNew={false}
+                    onTabNew={() => addTab(active, tabOf(panes![active]))}
+                    onTabClose={(idx) => closeTab(active, idx)}
+                    onTabPick={(idx) => setPanes((p) => p && patch(p, active, { ti: idx, sel: [] }))}
+                    onTabMenu={(idx, x, y) => setMenu({ path: null, tab: idx, x, y })}
+                    onTabMove={(from, to) => moveTab(active, from, to)}
+                  />
+                ) : null
+              }
+              tabsCount={panes[active].tabs.length}
+              onTabNew={() => addTab(active, tabOf(panes![active]))}
               labels={labelCounts}
               onPickLabel={(id) => setPanes((p) => p && patch(p, active, { filter: '#' + id }))}
               roots={roots}
@@ -4050,8 +5293,7 @@ export default function App() {
                 })
               }
               markNames={markNames}
-              onRenameMark={renameMark}
-              renameRequest={markRename}
+              onRenameMark={(path) => setMarkRename({ path, tick: Date.now() })}
               onMarkMenu={(path, x, y) => setMarkRowMenu({ path, x, y })}
               markIcons={markIcons}
               iconSet={iconSetFor()}
@@ -4076,6 +5318,7 @@ export default function App() {
               clouds={clouds ?? undefined}
               onCloud={(b) => go(active, b.localPath)}
               onManageClouds={() => setCloudOpen(true)}
+              onCloudMenu={(b, x, y) => setCloudRowMenu({ binding: b, x, y })}
               drives={prefs.sidebarDrives ? drives : undefined}
               remotes={remotes}
               onRemote={(p) => {
@@ -4119,6 +5362,7 @@ export default function App() {
               onNav={(d) => go(active, d)}
               onAutoFocus={(on) => updatePrefs({ treeAutoFocus: on })}
               onClose={() => updatePrefs({ treePane: 'off' })}
+              onDropPaths={(paths, dest, copy) => void dropInternal(paths, dest, copy)}
             />
             <div
               className="tree-split"
@@ -4172,12 +5416,18 @@ export default function App() {
               }
             : undefined
 
-          const paneEl = (
+          const paneEl =
+            dockDoc?.pane === i ? (
+              <div key={i} className="pane pane-inline" style={paneFlexStyle}>
+                {dockContent}
+              </div>
+            ) : (
           <Pane
             key={i}
             index={i}
             pane={pane}
             active={i === active}
+            cutPaths={clip?.cut ? clip.paths : undefined}
             style={paneFlexStyle}
             sort={sortOf(i)}
             groupBy={(panes[i].fmt?.group ?? prefs.groupBy) as GroupKey}
@@ -4200,6 +5450,7 @@ export default function App() {
             onUp={() => up(i)}
             onRefresh={() => void load(i, tabOf(pane))}
             onOpen={(path) => openEntry(i, path)}
+            onArchiveDir={(inner) => openArchiveDir(i, inner)}
             onCursor={(path) => {
               // the highlight goes away, the cursor stays: the next arrow continues from here
               navAnchor.current = path ?? ''
@@ -4208,7 +5459,14 @@ export default function App() {
             onSel={(paths, mode) => {
               // a single click becomes the anchor for a following shift+arrow
               if (mode === 'set' && paths.length === 1) navAnchor.current = paths[0]
-              if (previewOn) setPreviewPath(paths[0] ?? null)
+              if (previewOn && !panes?.[i].archive) setPreviewPath(paths[0] ?? null)
+              // inside an archive there is no preview to fill: a click on a file shows the real
+              // file (unpacked), so a plain click is an «open» there. Ctrl/Shift click still only
+              // selects, which keeps multi-select for «extract selected» working.
+              if (mode === 'set' && paths.length === 1 && panes?.[i].archive) {
+                const picked = entryOf(i, paths[0])
+                if (picked && !picked.dir) void openArchiveMember(i, picked)
+              }
               setPanes((p) => {
                 if (!p) return p
                 if (mode === 'set') return patch(p, i, { sel: paths })
@@ -4272,6 +5530,7 @@ export default function App() {
             tileSize={prefs.tileSize}
             hideSingleTab={prefs.hideSingleTab}
             forceTabStrip={forceTabStrip}
+            tabsInSidebar={tabsInSidebar}
             iconSet={iconSetFor()}
             sizeFormat={prefs.sizeFormat}
             dateFormat={prefs.dateFormat}
@@ -4302,7 +5561,7 @@ export default function App() {
           />
           )
           const renderedPane =
-            prefs.paneTree && prefs.layout === 'dual' ? (
+            prefs.paneTree && prefs.layout === 'dual' && dockDoc?.pane !== i ? (
               <div className="pane-with-tree" key={'wrap' + i} style={paneFlexStyle}>
                 <PaneTree path={tabOf(pane)} showHidden={hidden} onNav={(d) => go(i, d)} />
                 {paneEl}
@@ -4351,6 +5610,7 @@ export default function App() {
               onNav={(d) => go(active, d)}
               onAutoFocus={(on) => updatePrefs({ treeAutoFocus: on })}
               onClose={() => updatePrefs({ treePane: 'off' })}
+              onDropPaths={(paths, dest, copy) => void dropInternal(paths, dest, copy)}
             />
           </>
         )}
@@ -4399,8 +5659,7 @@ export default function App() {
                   })
                 }
                 markNames={markNames}
-                onRenameMark={renameMark}
-                renameRequest={markRename}
+                onRenameMark={(path) => setMarkRename({ path, tick: Date.now() })}
                 onMarkMenu={(path, x, y) => setMarkRowMenu({ path, x, y })}
                 markIcons={markIcons}
                 iconSet={iconSetFor()}
@@ -4428,6 +5687,7 @@ export default function App() {
                 clouds={clouds ?? undefined}
                 onCloud={(b) => go(active, b.localPath)}
                 onManageClouds={() => setCloudOpen(true)}
+                onCloudMenu={(b, x, y) => setCloudRowMenu({ binding: b, x, y })}
                 drives={prefs.sidebarDrives ? drives : undefined}
                 remotes={remotes}
                 onRemote={(p) => {
@@ -4469,29 +5729,51 @@ export default function App() {
         )}
       </div>
 
-      <JobsBar
-        jobs={jobs}
-        sync={syncProgress}
-        syncPaused={syncPaused}
-        onSyncPause={() => {
-          void api.sync.pause()
-          setSyncPaused(true)
-        }}
-        onSyncResume={() => {
-          void api.sync.resume()
-          setSyncPaused(false)
-        }}
-        onSyncCancel={() => {
-          void api.sync.cancel()
-          setSyncPaused(false)
-        }}
-        onPause={(id) => void api.jobs.pause(id)}
-        onResume={(id) => void api.jobs.resume(id)}
-        onCancel={(id) => void api.jobs.cancel(id)}
-        onClear={() => {
-          void api.jobs.clear().then(() => api.jobs.list().then(setJobs))
-        }}
-      />
+      {dialogOn && (
+        <ProgressDialog
+          jobs={liveJobs}
+          stripOpen={jobsStripOpen}
+          onToggleStrip={() => setJobsStripOpen((o) => !o)}
+          onPause={(id) => void api.jobs.pause(id)}
+          onResume={(id) => void api.jobs.resume(id)}
+          onCancel={(id) => void api.jobs.cancel(id)}
+          onMinimize={() => {
+            // explicit "keep going in the background": the strip takes over the progress
+            setProgressMin(true)
+            setJobsStripOpen(true)
+          }}
+        />
+      )}
+
+      {stripOn && (
+        <JobsBar
+          jobs={jobs}
+          inset={prefs.sidebarOpen && prefs.sidebar === 'docked' ? prefs.sidebarWidth + 5 : 0}
+          insetSide={prefs.sidebarSide === 'right' ? 'end' : 'start'}
+          collapsed={prefs.jobsCollapsed}
+          onToggleCollapsed={() => updatePrefs({ jobsCollapsed: !prefs.jobsCollapsed })}
+          sync={syncProgress}
+          syncPaused={syncPaused}
+          onSyncPause={() => {
+            void api.sync.pause()
+            setSyncPaused(true)
+          }}
+          onSyncResume={() => {
+            void api.sync.resume()
+            setSyncPaused(false)
+          }}
+          onSyncCancel={() => {
+            void api.sync.cancel()
+            setSyncPaused(false)
+          }}
+          onPause={(id) => void api.jobs.pause(id)}
+          onResume={(id) => void api.jobs.resume(id)}
+          onCancel={(id) => void api.jobs.cancel(id)}
+          onClear={() => {
+            void api.jobs.clear().then(() => api.jobs.list().then(setJobs))
+          }}
+        />
+      )}
 
       <footer className="status">
         <span>
@@ -4511,6 +5793,18 @@ export default function App() {
               })
             : ''}
         </span>
+        {prefs.jobsDisplay === 'dialog' && jobs.length > 0 && (
+          <button
+            className={'jobs-chipbar' + (jobsStripOpen ? ' on' : '')}
+            title={jobsStripOpen ? t('پنهان کردن نوار عملیات‌ها') : t('نمایش نوار عملیات‌ها')}
+            aria-pressed={jobsStripOpen}
+            onClick={() => setJobsStripOpen((o) => !o)}
+          >
+            <GaugeIcon />
+            {t('عملیات‌ها')}
+            {liveJobs.length > 0 && <span className="n">{fa(liveJobs.length)}</span>}
+          </button>
+        )}
         {selEntry && (
           <span className="selinfo" title={selEntry.path}>
             <span className="selname" dir="auto">
@@ -4866,6 +6160,7 @@ export default function App() {
           images={gallery.images}
           startPath={gallery.start}
           fullscreen={fullscreen}
+          back
           onSaved={setNote}
           onChanged={reloadAll}
           slideshowSec={prefs.slideshowSec}
@@ -4889,9 +6184,14 @@ export default function App() {
         <ArchiveDialog
           job={archiveJob}
           busy={archiveBusy}
+          progress={archiveProgress}
           result={archiveResult}
           onRun={(o) => void runArchive(o)}
-          onClose={() => setArchiveJob(null)}
+          onVerify={(p) => void verifyArchiveJob(p)}
+          onCancel={cancelArchive}
+          onClose={() => {
+            if (!archiveBusy) setArchiveJob(null)
+          }}
         />
       )}
 
@@ -4944,6 +6244,22 @@ export default function App() {
             }
           }}
           onClose={() => setMarkRowMenu(null)}
+        />
+      )}
+
+      {cloudRowMenu && (
+        <ContextMenu
+          x={cloudRowMenu.x}
+          y={cloudRowMenu.y}
+          items={[
+            { id: 'cloudRemove', label: t('حذف ابر'), icon: <TrashIcon /> }
+          ]}
+          onPick={(id) => {
+            const b = cloudRowMenu.binding
+            setCloudRowMenu(null)
+            if (id === 'cloudRemove') void removeCloud(b)
+          }}
+          onClose={() => setCloudRowMenu(null)}
         />
       )}
 
@@ -5057,6 +6373,20 @@ export default function App() {
             setNote(`${t('پیوند ساخته شد')}: ${baseName(link)}`)
           }}
           onClose={() => setSymlinkFor(null)}
+        />
+      )}
+
+      {aboutOpen && <AboutDialog version={appVersion} onClose={() => setAboutOpen(false)} />}
+
+      {markRename && (
+        <BookmarkNameDialog
+          path={markRename.path}
+          title={markNames[markRename.path] ?? ''}
+          onSave={(title) => {
+            renameMark(markRename.path, title)
+            setMarkRename(null)
+          }}
+          onClose={() => setMarkRename(null)}
         />
       )}
 

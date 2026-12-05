@@ -1,19 +1,25 @@
 import { t } from './i18n.ts'
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from 'react'
 import {
   api,
   type Entry,
   type PlayerCapabilities,
-  type PlayerJobInfo,
-  type PlayerSource,
   type Preview
 } from './api'
-import { fa, fmtDate, fmtSize, mediaUrl, thumbUrl } from './format'
-import { ChevronLeftIcon, ChevronRightIcon, FileIcon, GridIcon, VideoIcon, XIcon } from './Icons'
+import { dirOf, enabledOfficeKind, fa, fmtDate, fmtSize, isRemotePath, mediaUrl, thumbUrl } from './format'
+import { ChevronLeftIcon, ChevronRightIcon, FileIcon, FolderIcon, GridIcon, VideoIcon, XIcon } from './Icons'
 import { renderMarkdown } from './md'
 import { cleanHtml, isHtmlPath } from './html'
 import { highlightCode, langFor } from './highlight'
 import { VideoPlayer } from './VideoPlayer'
+import { usePlayerOpen } from './use-player-open'
+import { musicState, subscribeMusic } from './music'
+import { PdfPreview } from './PdfPreview'
+
+/** The player's own chunk, fetched the first time it opens: a disabled module has no UI code loaded. */
+const MusicPanel = lazy(() => import('./MusicPlayer').then((m) => ({ default: m.MusicPlayer })))
+/** The office module (docx/pptx/xlsx) is a separate chunk: it loads on the first office preview. */
+const OfficeEditor = lazy(() => import('./OfficeEditor').then((m) => ({ default: m.OfficeEditor })))
 
 type Props = {
   entry: Entry | null
@@ -29,28 +35,25 @@ type Props = {
   onNote?(msg: string): void
   /** text previews stop at this size */
   maxKB?: number
+  /** when the optional PDF editor is on, the preview uses the same EmbedPDF module */
+  pdfEditor?: boolean
+  /** when the optional office module is on, docx/pptx/xlsx previews use it */
+  officeEditor?: boolean
+  /** when the optional ODF module is on, odt/ods/odp previews use it */
+  odfEditor?: boolean
+  /** when the optional CSV module is on, csv/tsv previews use Glide Data Grid */
+  csvEditor?: boolean
+  /** effective theme for the embedded editors */
+  theme?: 'dark' | 'light'
+  /** the archive engine is on, so a ZIP gets a «Browse archive» row next to «Open» */
+  archiveEnabled?: boolean
+  /** open the archive in the pane instead of handing it to the desktop app */
+  onBrowseArchive?(path: string): void
+  /** the pane itself: the header needs a way back to the file list instead of the side-panel X */
+  docked?: boolean
 }
 
 const MAX_INLINE_IMAGE = 8_000_000
-
-type PlayerState =
-  | { kind: 'loading'; path: string }
-  | { kind: 'preparing'; path: string; job: PlayerJobInfo }
-  | { kind: 'ready'; path: string; source: PlayerSource }
-  | { kind: 'error'; path: string; message: string }
-
-const playerErrorText = (code: string): string => {
-  if (code === 'no-video') return t('این فایل جریان ویدئو ندارد')
-  if (code === 'no-encoder') return t('FFmpeg برای تبدیل این ویدئو انکودر مناسبی ندارد')
-  if (code === 'ffmpeg-missing' || code === 'ffprobe-missing') {
-    return t('FFmpeg/ffprobe نصب نیست؛ فقط MP4/WebM پخش می‌شود')
-  }
-  if (code === 'probe-failed') {
-    return t('این فایل ویدئوی معتبر نیست یا FFmpeg نتوانست آن را بخواند')
-  }
-  if (/empty/i.test(code)) return t('فایل خالی است')
-  return t('پخش این ویدئو ممکن نشد — {error}', { error: code })
-}
 
 export function PreviewPanel({
   maxKB = 200,
@@ -61,7 +64,15 @@ export function PreviewPanel({
   onGallery,
   onOpen,
   onClose,
-  onNote
+  onNote,
+  pdfEditor,
+  officeEditor,
+  odfEditor,
+  csvEditor,
+  archiveEnabled,
+  onBrowseArchive,
+  docked = false,
+  theme = 'dark'
 }: Props) {
   const [rawData, setData] = useState<Preview | null>(null)
   /** which file the payload belongs to: a render between selection and fetch must not reuse it */
@@ -70,10 +81,13 @@ export function PreviewPanel({
   const [err, setErr] = useState('')
   const [htmlCode, setHtmlCode] = useState(false)
   const [tags, setTags] = useState<Record<string, string> | null>(null)
+  /** embedded/folder cover of an mp3, shown above the audio element when the tags carry one */
+  const [cover, setCover] = useState<string | null>(null)
   /** Chromium's PDF viewer sizes itself once, on load; a remount after layout fixes the zoom */
   const [pdfBoot, setPdfBoot] = useState(0)
-  const [player, setPlayer] = useState<PlayerState | null>(null)
   const [caps, setCaps] = useState<PlayerCapabilities | null>(null)
+  // an open player owns this slot: no other preview is fetched while it is up
+  const musicOpen = useSyncExternalStore(subscribeMusic, musicState).open
   useEffect(() => {
     if (data?.kind !== 'video') return
     let live = true
@@ -88,78 +102,14 @@ export function PreviewPanel({
 
   const videoPath = data?.kind === 'video' && entry ? entry.path : ''
   const videoStamp = entry ? `${entry.mtime}:${entry.size}` : ''
+  const { player, cancelPrepare } = usePlayerOpen(videoPath, videoStamp, onNote)
   const pv = player && player.path === entry?.path ? player : null
-
-  // Direct files need no work; other containers are prepared by FFmpeg in main with progress.
-  // Events carry the original path, so a late done/error from a previous selection is ignored.
-  useEffect(() => {
-    if (!videoPath) {
-      setPlayer(null)
-      return
-    }
-    let live = true
-    let jobId = ''
-    let settled = false
-    setPlayer({ kind: 'loading', path: videoPath })
-    const fail = (message: string): void => {
-      setPlayer({ kind: 'error', path: videoPath, message })
-      onNote?.(message)
-    }
-    const off = api.player.onEvent((e) => {
-      if (!live || e.path !== videoPath) return
-      if (e.type === 'progress') {
-        setPlayer((p) =>
-          p?.kind === 'preparing' && p.job.id === e.id
-            ? { kind: 'preparing', path: videoPath, job: { ...p.job, progress: e.progress } }
-            : p
-        )
-        return
-      }
-      if (settled) return
-      if (jobId && e.id !== jobId) return
-      settled = true
-      jobId = ''
-      if (e.type === 'done') setPlayer({ kind: 'ready', path: videoPath, source: e.source })
-      else fail(playerErrorText(e.error))
-    })
-    void api.player
-      .open(videoPath)
-      .then((r) => {
-        if (!live) {
-          if (r.kind === 'preparing') void api.player.cancel(r.job.id)
-          return
-        }
-        if (settled) return
-        if (r.kind === 'ready') {
-          settled = true
-          setPlayer({ kind: 'ready', path: videoPath, source: r.source })
-        } else if (r.kind === 'preparing') {
-          jobId = r.job.id
-          setPlayer({ kind: 'preparing', path: videoPath, job: r.job })
-        } else {
-          settled = true
-          fail(playerErrorText(r.error))
-        }
-      })
-      .catch((e: unknown) => live && fail(e instanceof Error ? e.message : String(e)))
-    return () => {
-      live = false
-      off()
-      if (jobId) void api.player.cancel(jobId)
-    }
-  }, [videoPath, videoStamp, onNote])
-
-  const cancelPrepare = (): void => {
-    if (player?.kind !== 'preparing') return
-    void api.player.cancel(player.job.id)
-    setPlayer({ kind: 'error', path: player.path, message: t('آماده‌سازی ویدئو لغو شد') })
-  }
 
   useEffect(() => {
     setData(null)
     setDataPath('')
     setErr('')
-    if (!entry || entry.dir) return
+    if (!entry || entry.dir || musicOpen) return
     let live = true
     void api
       .preview(entry.path, maxKB)
@@ -176,10 +126,18 @@ export function PreviewPanel({
     return () => {
       live = false
     }
-  }, [entry?.path, entry?.mtime, entry?.size, entry?.dir, maxKB])
+  }, [entry?.path, entry?.mtime, entry?.size, entry?.dir, maxKB, musicOpen])
 
   const lines = (data?.text ?? '').split(/\r?\n/)
   const lang = entry ? langFor(entry.path) : null
+  const officeKind =
+    entry && !entry.dir && !isRemotePath(entry.path)
+      ? enabledOfficeKind(entry.ext || '', {
+          office: officeEditor,
+          odf: odfEditor,
+          csv: csvEditor
+        })
+      : null
 
   useEffect(() => {
     if (!entry || !/\.pdf$/i.test(entry.path)) return
@@ -203,9 +161,28 @@ export function PreviewPanel({
     }
   }, [entry])
 
+  // The cover of an mp3 preview: same router the music player uses, read only for the shown file.
+  useEffect(() => {
+    setCover(null)
+    if (!entry || entry.dir || !/\.mp3$/i.test(entry.path)) return
+    let live = true
+    void api
+      .audioRead([entry.path])
+      .then((r) => live && setCover(r.sharedCover ?? r.folderCover))
+      .catch(() => undefined)
+    return () => {
+      live = false
+    }
+  }, [entry])
+
   return (
-    <aside className={'preview' + (fill ? ' fill' : '')}>
+    <aside className={'preview' + (fill ? ' fill' : '') + (docked ? ' docked' : '')}>
       <div className="preview-head">
+        {docked && (
+          <button className="tb" title={t('بازگشت به فهرست')} onClick={onClose}>
+            <ChevronRightIcon />
+          </button>
+        )}
         {onNavImage && (
           <button className="tb" title={t(t('تصویر قبلی (←)'))} onClick={() => onNavImage(-1)}>
             <ChevronRightIcon />
@@ -230,6 +207,15 @@ export function PreviewPanel({
           </span>
         )}
         <span className="spacer" />
+        {data?.kind === 'video' && entry && (
+          <button
+            className="tb"
+            title={t('پنجرهٔ ویدیو')}
+            onClick={() => void api.app.openViewer('video', entry.path)}
+          >
+            <VideoIcon />
+          </button>
+        )}
         {onGallery && imageIndex && (
           <button className="tb" title={t(t('گالری (Space)'))} onClick={onGallery}>
             <GridIcon />
@@ -240,12 +226,20 @@ export function PreviewPanel({
             <ChevronLeftIcon />
           </button>
         )}
-        <button className="tb" title={t(t('بستن پیش‌نمایش (F3)'))} onClick={onClose}>
-          <XIcon size={12} />
-        </button>
+        {!docked && (
+          <button className="tb" title={t(t('بستن پیش‌نمایش (F3)'))} onClick={onClose}>
+            <XIcon size={12} />
+          </button>
+        )}
       </div>
 
-      {!entry ? (
+      {musicOpen ? (
+        <div className="preview-body music-body">
+          <Suspense fallback={null}>
+            <MusicPanel onNote={onNote} />
+          </Suspense>
+        </div>
+      ) : !entry ? (
         <div className="preview-empty">{t(t('یک فایل انتخاب کن'))}</div>
       ) : entry.dir ? (
         <div className="preview-empty">{t(t('پوشه — برای دیدن محتوا بازش کن'))}</div>
@@ -255,7 +249,9 @@ export function PreviewPanel({
             className={
               'preview-body' +
               (data?.kind === 'text' ? ' text' : '') +
-              (data?.kind === 'video' ? ' video' : '')
+              (data?.kind === 'video' ? ' video' : '') +
+              (data?.kind === 'pdf' && pdfEditor ? ' pdf-body' : '') +
+              (officeKind ? ' office-body' : '')
             }
             onDoubleClick={() => imageIndex && onGallery?.()}
           >
@@ -269,34 +265,32 @@ export function PreviewPanel({
             {data?.kind === 'image' && entry.size >= MAX_INLINE_IMAGE && (
               <div className="preview-empty">{t(t('تصویر بزرگ است؛ برای دیدن بازش کن'))}</div>
             )}
-            {data?.kind === 'pdf' && (
-              <iframe
-                className="preview-pdf"
-                // the viewer honours these fragment hints; without zoom the page renders tiny
-                key={pdfBoot}
-                src={`${mediaUrl(entry.path, `${Math.round(entry.mtime)}-${entry.size}`)}#zoom=page-width&view=FitH&t=${pdfBoot}`}
-                title={entry.name}
-              />
-            )}
-            {data?.kind === 'office' && (
-              <div className="preview-text" dir="auto">
-                {(data.text ?? '').split('\n').slice(0, 4000).map((ln, n) => (
-                  <div className="pline" key={n}>
-                    <span className="pln">{n + 1}</span>
-                    <span
-                      className="ptext"
-                      dangerouslySetInnerHTML={{ __html: ln ? highlightCode(ln, 'xml') : ' ' }}
-                    />
-                  </div>
-                ))}
-              </div>
-            )}
+            {data?.kind === 'pdf' &&
+              (pdfEditor ? (
+                <PdfPreview
+                  key={entry.path}
+                  path={entry.path}
+                  stamp={`${entry.mtime}:${entry.size}`}
+                  readOnly
+                />
+              ) : (
+                <iframe
+                  className="preview-pdf"
+                  // the viewer honours these fragment hints; without zoom the page renders tiny
+                  key={pdfBoot}
+                  src={`${mediaUrl(entry.path, `${Math.round(entry.mtime)}-${entry.size}`)}#zoom=page-width&view=FitH&t=${pdfBoot}`}
+                  title={entry.name}
+                />
+              ))}
             {data?.kind === 'audio' && (
-              <audio
-                className="preview-media"
-                controls
-                src={mediaUrl(entry.path, `${Math.round(entry.mtime)}-${entry.size}`)}
-              />
+              <div className="preview-audio">
+                {cover && <img className="preview-cover" src={cover} alt="" />}
+                <audio
+                  className="preview-media"
+                  controls
+                  src={mediaUrl(entry.path, `${Math.round(entry.mtime)}-${entry.size}`)}
+                />
+              </div>
             )}
             {data?.kind === 'video' &&
               (pv?.kind === 'ready' ? (
@@ -370,10 +364,10 @@ export function PreviewPanel({
               <div
                 className="preview-body md-body"
                 dir="auto"
-                dangerouslySetInnerHTML={{ __html: renderMarkdown(data.text ?? '') }}
+                dangerouslySetInnerHTML={{ __html: renderMarkdown(data.text ?? '', dirOf(entry.path)) }}
               />
             )}
-            {data?.kind === 'text' && !/\.(md|markdown|mdx)$/i.test(entry.path) && !isHtmlPath(entry.path) && (
+            {data?.kind === 'text' && !officeKind && !/\.(md|markdown|mdx)$/i.test(entry.path) && !isHtmlPath(entry.path) && (
               <div className="preview-text" dir="auto">
                 {lines.slice(0, 4000).map((ln, n) => (
                   <div className="pline" key={n}>
@@ -392,7 +386,54 @@ export function PreviewPanel({
                 )}
               </div>
             )}
-            {data?.kind === 'binary' && (
+            {data?.kind === 'archive' && (
+              <div className="preview-archive" dir="auto">
+                <div className="pa-head">
+                  <span>{t('{n} مورد در آرشیو', { n: fa(data.archive?.count ?? 0) })}</span>
+                  {data.archive?.format && <span className="dim">{data.archive.format}</span>}
+                  {data.archive?.encrypted && <span className="pill">{t('رمزدار')}</span>}
+                </div>
+                {data.archive?.error ? (
+                  <div className="preview-empty">{data.archive.error}</div>
+                ) : (
+                  <div className="pa-list">
+                    {data.archive?.entries.map((x, n) => (
+                      <div className={'pa-row' + (x.dir ? ' dir' : '')} key={`${n}:${x.name}`}>
+                        {x.dir ? <FolderIcon size={13} /> : <FileIcon size={13} />}
+                        <span className="pa-name" dir="auto">
+                          {x.name}
+                        </span>
+                        {!x.dir && <span className="pa-size">{fmtSize(x.size, false)}</span>}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {data.archive?.capped && !data.archive.error && (
+                  <div className="pln-more">
+                    {t('… فقط {n} مورد اول نشان داده شد', { n: fa(data.archive.entries.length) })}
+                  </div>
+                )}
+              </div>
+            )}
+            {officeKind && (
+              <Suspense fallback={<div className="preview-empty">{t('در حال بارگذاری ویرایشگر…')}</div>}>
+                <OfficeEditor
+                  key={entry.path}
+                  path={entry.path}
+                  kind={officeKind}
+                  readOnly
+                  theme={theme}
+                  stamp={`${entry.mtime}:${entry.size}`}
+                />
+              </Suspense>
+            )}
+            {data?.kind === 'binary' && !officeKind && (
+              <div className="preview-empty">
+                <FileIcon />
+                {t('پیش‌نمایش برای این نوع فایل نیست')}
+              </div>
+            )}
+            {data?.kind === 'office' && !officeKind && (
               <div className="preview-empty">
                 <FileIcon />
                 {t('پیش‌نمایش برای این نوع فایل نیست')}
@@ -414,9 +455,16 @@ export function PreviewPanel({
               {data?.capped && <span className="dim">{t(t('نمایش بریده شد'))}</span>}
             </div>
             {!entry.dir && (
-              <button className="btn" onClick={() => onOpen(entry.path)}>
-                {t('باز کردن')}
-              </button>
+              <>
+                {archiveEnabled && data?.kind === 'archive' && onBrowseArchive && (
+                  <button className="btn" onClick={() => onBrowseArchive(entry.path)}>
+                    {t('مرور آرشیو')}
+                  </button>
+                )}
+                <button className="btn" onClick={() => onOpen(entry.path)}>
+                  {t('باز کردن')}
+                </button>
+              </>
             )}
           </div>
         </>

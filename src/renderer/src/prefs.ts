@@ -2,6 +2,7 @@ import { t } from './i18n.ts'
 import { COMMANDS, COMMAND_BY_ID, DEFAULT_SHORTCUTS } from './commands.ts'
 import { DEFAULT_COLOR_THEME, isColorTheme } from './themes.ts'
 import { cleanPairDirs, cleanSyncJobs, type SyncJob, type SyncMode } from '../../shared/sync.ts'
+import { conflictOf, isConflictPolicy, type ConflictPolicy } from '../../shared/conflict.ts'
 
 /** The toolbar the app ships with; the user can change it in preferences. */
 export const DEFAULT_TOOLBAR = [
@@ -13,6 +14,8 @@ export const DEFAULT_TOOLBAR = [
   'rename',
   'trash',
   'size',
+  'zoomOut',
+  'zoomIn',
   'look',
   'previewPane',
   'undo',
@@ -71,6 +74,22 @@ export type Prefs = {
   sideWidth: number
   /** share of the first pane in dual layout (0.2–0.8, default 0.5) */
   dualSplit: number
+  /** the optional EmbedPDF editor for PDFs (annotations saved back into the file) */
+  pdfEditor: boolean
+  /** share of the editor's PDF half when the split pane shows the PDF (0.25–0.8) */
+  pdfSplit: number
+  /** the optional DOCX/PPTX/XLSX viewer/editor (the same module in the preview and its own window) */
+  officeEditor: boolean
+  /** نمایشگر/ویرایشگر ODF (ZetaOffice WASM — در اولین فعال‌سازی دریافت می‌شود) */
+  odfEditor: boolean
+  /** نمایشگر/ویرایشگر جدول CSV/TSV (Glide Data Grid) */
+  csvEditor: boolean
+  /** the optional Monaco editor for programming files (its own window) */
+  codeEditor: boolean
+  /** the optional foliate EPUB reader (its own window) */
+  epubReader: boolean
+  /** open every document viewer/editor inside the file manager window instead of its own */
+  inlineViewers: boolean
   columns: ColId[]
   /** pixel width per optional column; a missing entry uses the built-in width */
   colWidths: Record<string, number>
@@ -91,13 +110,27 @@ export type Prefs = {
   titlebarButtons: 'default' | 'mcmojave' | 'windows' | 'minimal'
   /** physical side of the caption buttons */
   titlebarSide: 'left' | 'right'
+  /** where a pane's tab strip sits: above the listing (today's behaviour) or under it */
+  tabsPlace: 'top' | 'bottom'
+  /** draw the tabs as a vertical column inside the sidebar; single layout only */
+  tabsVertical: boolean
+  /** side of the docked sidebar relative to the inline axis of the row */
+  sidebarSide: 'left' | 'right'
   rounded: boolean
+  /** tab shape: joined-to-the-strip tabs (classic) or separate rounded pills */
+  tabShape: 'classic' | 'pill'
   layout: Layout
   sidebar: 'docked' | 'float'
   sidebarOpen: boolean
   sidebarWidth: number
-  /** 1 = ultra mild (default), 2 = soft, 3 = gentle, 4 = medium, 5 = pronounced, 6 = vivid */
-  sidebarTone: 1 | 2 | 3 | 4 | 5 | 6
+  /** 0 = no tint at all (same surface as the header); 6 = most vivid */
+  sidebarTone: 0 | 1 | 2 | 3 | 4 | 5 | 6
+  /** file-area surface: 0 = today's panel, 3 = exactly the header surface */
+  contentTone: 0 | 1 | 2 | 3
+  /** the operations strip is folded into its header row */
+  jobsCollapsed: boolean
+  /** progress lives in a Windows-style dialog by default; `strip` keeps the bottom bar */
+  jobsDisplay: 'dialog' | 'strip'
   /** ids of sidebar sections currently collapsed ('places' | 'bookmarks' | 'labels' | 'drives') */
   sidebarCollapsed: string[]
   /** show the removable-devices section in the sidebar */
@@ -108,6 +141,8 @@ export type Prefs = {
   shortcuts: Record<string, string>
   /** command ids shown as buttons in the toolbar, in order */
   toolbar: string[]
+  /** the header's link to the desktop's own settings app (Control Panel / System Settings) */
+  headerSystemSettings: boolean
   /** toolbar button look: icon only, icon with its label, or the label alone */
   toolbarMode: 'icon' | 'icon-text' | 'text'
   /** `office` is the grouped ribbon; `compact` is the single measured row */
@@ -126,13 +161,29 @@ export type Prefs = {
   /** folder path → tab colour (hex) chosen from the tab menu */
   tabColors: Record<string, string>
   // archives, gallery and preview
+  /** the archive engine (browse/create/extract) is off until the user enables it */
+  archiveEnabled: boolean
+  /** automatic archive browsing on double-click is limited to ZIP files up to this size */
+  archiveZipMaxMB: number
   zipLevel: number
+  /** last archive format chosen in the compress dialog */
+  archiveFormat: 'zip' | 'tar' | 'tar.gz' | 'tar.zst'
+  /** last zip encryption chosen; the password itself is never stored */
+  archiveEncryption: 'aes256' | 'aes192' | 'aes128' | 'zipcrypto'
+  /** last extract answers, reused as the dialog default */
+  archiveConflict: ConflictPolicy
+  archiveSubfolder: boolean
+  archiveSymlinks: boolean
   imageFormat: 'png' | 'jpeg' | 'webp'
   /** 50..100, only used for jpeg/webp */
   imageQuality: number
   slideshowSec: number
   galleryLoop: boolean
   previewMaxKB: number
+  /** embedded music player + playlist in the preview panel; off by default, and off means nothing is created */
+  musicPlayer: boolean
+  /** playlist written only when the user presses save in the player */
+  musicPlaylist: string[]
   /** named window layouts (Opus «Layouts/Styles») */
   layouts: Record<string, NamedLayout>
   /** named name filters shown in the presets dialog */
@@ -164,8 +215,8 @@ export type Prefs = {
   /** user commands: name → shell line, `{path}` and `{dir}` are substituted */
   scripts: Record<string, string>
   // transfer filters
-  transferSkipExisting: boolean
-  transferNewerOnly: boolean
+  /** what a copy/move does when the destination name is already taken */
+  transferConflict: ConflictPolicy
   /** KB/s ceiling for transfers, 0 = unlimited */
   speedLimitKB: number
   // file operations
@@ -290,7 +341,7 @@ export const cleanFontFamily = (raw: unknown): string => {
 }
 
 export const DEFAULTS: Prefs = {
-  prefsVersion: 2,
+  prefsVersion: 3,
   lang: 'en',
   theme: 'dark',
   colorTheme: DEFAULT_COLOR_THEME,
@@ -301,6 +352,14 @@ export const DEFAULTS: Prefs = {
   showSymlink: false,
   sideWidth: 0.5,
   dualSplit: 0.5,
+  pdfEditor: false,
+  pdfSplit: 0.5,
+  officeEditor: false,
+  odfEditor: false,
+  csvEditor: false,
+  codeEditor: false,
+  epubReader: false,
+  inlineViewers: false,
   columns: ['type', 'size', 'date'],
   colWidths: {},
   gridMeta: ['size'],
@@ -313,17 +372,25 @@ export const DEFAULTS: Prefs = {
   titlebar: 'app',
   titlebarButtons: 'default',
   titlebarSide: 'right',
+  tabsPlace: 'top',
+  tabsVertical: false,
+  sidebarSide: 'left',
   rounded: true,
+  tabShape: 'classic',
   layout: 'dual',
   sidebar: 'docked',
   sidebarOpen: true,
   sidebarWidth: 208,
-  sidebarTone: 1,
+  sidebarTone: 0,
+  contentTone: 0,
+  jobsCollapsed: false,
+  jobsDisplay: 'dialog',
   sidebarCollapsed: [],
   sidebarDrives: true,
   sidebarTreeOpen: [],
   shortcuts: DEFAULT_SHORTCUTS,
   toolbar: DEFAULT_TOOLBAR,
+  headerSystemSettings: true,
   toolbarMode: 'icon-text',
   toolbarStyle: 'compact',
   toolbarVisible: true,
@@ -334,12 +401,21 @@ export const DEFAULTS: Prefs = {
   tabIcons: true,
   tabColors: {},
   doubleClick: 'gallery',
+  archiveEnabled: false,
+  archiveZipMaxMB: 100,
   zipLevel: 6,
+  archiveFormat: 'zip',
+  archiveEncryption: 'aes256',
+  archiveConflict: 'keep',
+  archiveSubfolder: false,
+  archiveSymlinks: false,
   imageFormat: 'png',
   imageQuality: 90,
   slideshowSec: 3,
   galleryLoop: true,
   previewMaxKB: 200,
+  musicPlayer: false,
+  musicPlaylist: [],
   layouts: {},
   filters: {},
   fileTypes: {},
@@ -355,8 +431,7 @@ export const DEFAULTS: Prefs = {
   rememberFolderView: true,
   ignoreFiles: DEFAULT_IGNORE_FILES,
   scripts: {},
-  transferSkipExisting: false,
-  transferNewerOnly: false,
+  transferConflict: 'keep',
   speedLimitKB: 0,
   confirmDelete: true,
   trashByDefault: true,
@@ -453,6 +528,25 @@ function normalFileTypes(raw: unknown): Record<string, string> {
   return out
 }
 
+/** the toolbar the app shipped before the zoom pair; recognised so that default upgrades as one */
+const PRE_ZOOM_DEFAULT_TOOLBAR = [
+  'newItem',
+  'copy',
+  'move',
+  'sync',
+  'edit',
+  'rename',
+  'trash',
+  'size',
+  'look',
+  'previewPane',
+  'undo',
+  'newTab',
+  'flat',
+  'dupes',
+  'terminal'
+]
+
 const LEGACY_DEFAULT_TOOLBAR = [
   'newItem',
   'copy',
@@ -483,12 +577,8 @@ function normalToolbar(raw: unknown): string[] {
   if (!ids.includes('newItem')) {
     ids = ['newItem', ...ids]
   }
-  if (
-    ids.length === LEGACY_DEFAULT_TOOLBAR.length &&
-    ids.every((id, i) => id === LEGACY_DEFAULT_TOOLBAR[i])
-  ) {
-    return DEFAULT_TOOLBAR
-  }
+  const isDefault = (known: string[]) => ids.length === known.length && ids.every((id, i) => id === known[i])
+  if (isDefault(LEGACY_DEFAULT_TOOLBAR) || isDefault(PRE_ZOOM_DEFAULT_TOOLBAR)) return DEFAULT_TOOLBAR
   return ids
 }
 
@@ -565,15 +655,35 @@ const cleanTerminalId = (raw: unknown): string => {
 }
 
 /** Coerces whatever is on disk into a valid Prefs object — a bad value must never crash a boot. */
-export function mergePrefs(raw: (Partial<Prefs> & { showTypeColumn?: boolean }) | null | undefined): Prefs {
+export function mergePrefs(
+  raw:
+    | (Partial<Prefs> & {
+        showTypeColumn?: boolean
+        /** retired in favour of `transferConflict`; read once so old settings keep their meaning */
+        transferSkipExisting?: boolean
+        transferNewerOnly?: boolean
+      })
+    | null
+    | undefined
+): Prefs {
   const p = { ...DEFAULTS, ...(raw ?? {}) }
+  const stored = (raw ?? {}) as { transferConflict?: unknown }
   const rawVersion = Number((raw as { prefsVersion?: unknown } | null | undefined)?.prefsVersion)
   const version = Number.isFinite(rawVersion) && rawVersion > 0 ? rawVersion : 1
   const shortcuts = normalShortcuts(p.shortcuts)
   // v2 moved global search from Ctrl+Shift+K to Ctrl+K; only an unmodified old default is touched
   if (version < 2 && shortcuts.searchIndex === 'Ctrl+Shift+K') shortcuts.searchIndex = 'Ctrl+K'
+  const toolbar = normalToolbar(p.toolbar)
+  // v3 added the zoom pair; put it at the head of the view group so it stays reachable in the ribbon
+  if (version < 3) {
+    const add = ['zoomOut', 'zoomIn'].filter((id) => !toolbar.includes(id))
+    if (add.length) {
+      const at = toolbar.findIndex((id) => COMMAND_BY_ID[id]?.group === 'view')
+      toolbar.splice(at < 0 ? toolbar.length : at, 0, ...add)
+    }
+  }
   return {
-    prefsVersion: Math.max(2, version),
+    prefsVersion: Math.max(3, version),
     lang: p.lang === 'fa' ? 'fa' : 'en',
     theme: p.theme === 'light' || p.theme === 'system' ? p.theme : 'dark',
     colorTheme: isColorTheme(p.colorTheme) ? p.colorTheme : DEFAULT_COLOR_THEME,
@@ -617,8 +727,23 @@ export function mergePrefs(raw: (Partial<Prefs> & { showTypeColumn?: boolean }) 
         ? p.titlebarButtons
         : 'default',
     titlebarSide: p.titlebarSide === 'left' ? 'left' : 'right',
+    tabsPlace: p.tabsPlace === 'bottom' ? 'bottom' : 'top',
+    tabsVertical: p.tabsVertical === true,
+    sidebarSide: p.sidebarSide === 'right' ? 'right' : 'left',
     rounded: p.rounded !== false,
+    tabShape: p.tabShape === 'pill' ? 'pill' : 'classic',
     layout: p.layout === 'single' ? 'single' : 'dual',
+    pdfEditor: p.pdfEditor === true,
+    officeEditor: p.officeEditor === true,
+    odfEditor: p.odfEditor === true,
+    csvEditor: p.csvEditor === true,
+    codeEditor: p.codeEditor === true,
+    epubReader: p.epubReader === true,
+    inlineViewers: p.inlineViewers === true,
+    pdfSplit:
+      typeof p.pdfSplit === 'number' && Number.isFinite(p.pdfSplit)
+        ? Math.min(0.8, Math.max(0.25, p.pdfSplit))
+        : 0.5,
     sidebar: p.sidebar === 'float' ? 'float' : 'docked',
     sidebarOpen: p.sidebarOpen !== false,
     sidebarWidth:
@@ -626,9 +751,15 @@ export function mergePrefs(raw: (Partial<Prefs> & { showTypeColumn?: boolean }) 
         ? Math.min(600, Math.max(160, Math.round(p.sidebarWidth)))
         : 208,
     sidebarTone:
-      typeof p.sidebarTone === 'number' && [1, 2, 3, 4, 5, 6].includes(p.sidebarTone)
-        ? (p.sidebarTone as 1 | 2 | 3 | 4 | 5 | 6)
-        : 1,
+      typeof p.sidebarTone === 'number' && [0, 1, 2, 3, 4, 5, 6].includes(p.sidebarTone)
+        ? (p.sidebarTone as 0 | 1 | 2 | 3 | 4 | 5 | 6)
+        : 0,
+    contentTone:
+      typeof p.contentTone === 'number' && [0, 1, 2, 3].includes(p.contentTone)
+        ? (p.contentTone as 0 | 1 | 2 | 3)
+        : 0,
+    jobsCollapsed: p.jobsCollapsed === true,
+    jobsDisplay: p.jobsDisplay === 'strip' ? 'strip' : 'dialog',
     sidebarCollapsed:
       Array.isArray(p.sidebarCollapsed)
         ? p.sidebarCollapsed.filter((x): x is string => typeof x === 'string')
@@ -636,7 +767,8 @@ export function mergePrefs(raw: (Partial<Prefs> & { showTypeColumn?: boolean }) 
     sidebarDrives: p.sidebarDrives !== false,
     sidebarTreeOpen: cleanTreeOpen(p.sidebarTreeOpen),
     shortcuts,
-    toolbar: normalToolbar(p.toolbar),
+    toolbar,
+    headerSystemSettings: p.headerSystemSettings !== false,
     toolbarMode:
       p.toolbarMode === 'icon' || p.toolbarMode === 'text' ? p.toolbarMode : 'icon-text',
     toolbarStyle: p.toolbarStyle === 'office' ? 'office' : 'compact',
@@ -648,8 +780,26 @@ export function mergePrefs(raw: (Partial<Prefs> & { showTypeColumn?: boolean }) 
     tabIcons: p.tabIcons !== false,
     tabColors: cleanTabColors(p.tabColors),
     doubleClick: p.doubleClick === 'gallery' || p.doubleClick === 'preview' ? p.doubleClick : 'open',
+    archiveEnabled: p.archiveEnabled === true,
+    archiveZipMaxMB:
+      typeof p.archiveZipMaxMB === 'number' && p.archiveZipMaxMB >= 0 && p.archiveZipMaxMB <= 10240
+        ? Math.round(p.archiveZipMaxMB)
+        : 100,
     zipLevel:
       typeof p.zipLevel === 'number' && p.zipLevel >= 0 && p.zipLevel <= 9 ? Math.floor(p.zipLevel) : 6,
+    archiveFormat:
+      p.archiveFormat === 'tar' || p.archiveFormat === 'tar.gz' || p.archiveFormat === 'tar.zst'
+        ? p.archiveFormat
+        : 'zip',
+    archiveEncryption:
+      p.archiveEncryption === 'aes192' ||
+      p.archiveEncryption === 'aes128' ||
+      p.archiveEncryption === 'zipcrypto'
+        ? p.archiveEncryption
+        : 'aes256',
+    archiveConflict: isConflictPolicy(p.archiveConflict) ? p.archiveConflict : 'keep',
+    archiveSubfolder: p.archiveSubfolder === true,
+    archiveSymlinks: p.archiveSymlinks === true,
     imageFormat:
       p.imageFormat === 'jpeg' || p.imageFormat === 'webp' ? p.imageFormat : 'png',
     imageQuality:
@@ -665,6 +815,14 @@ export function mergePrefs(raw: (Partial<Prefs> & { showTypeColumn?: boolean }) 
       typeof p.previewMaxKB === 'number' && p.previewMaxKB >= 16 && p.previewMaxKB <= 8192
         ? Math.round(p.previewMaxKB)
         : 200,
+    musicPlayer: p.musicPlayer === true,
+    musicPlaylist: Array.isArray(p.musicPlaylist)
+      ? p.musicPlaylist
+          .filter(
+            (x): x is string => typeof x === 'string' && (x.startsWith('/') || /^[A-Za-z]:[\\/]/.test(x))
+          )
+          .slice(0, 5000)
+      : [],
     layouts: normalLayouts(p.layouts),
     filters: normalFilters(p.filters),
     fileTypes: normalFileTypes(p.fileTypes),
@@ -691,8 +849,13 @@ export function mergePrefs(raw: (Partial<Prefs> & { showTypeColumn?: boolean }) 
     rememberFolderView: p.rememberFolderView !== false,
     ignoreFiles: migratedIgnoreFiles(p.ignoreFiles),
     scripts: normalScripts(p.scripts),
-    transferSkipExisting: p.transferSkipExisting === true,
-    transferNewerOnly: p.transferNewerOnly === true,
+    // the two old checkboxes fold into one policy; a stored policy wins. Read the raw object,
+    // because DEFAULTS already fills transferConflict and would hide a state written before it.
+    transferConflict: conflictOf({
+      conflict: isConflictPolicy(stored.transferConflict) ? stored.transferConflict : undefined,
+      skipExisting: p.transferSkipExisting === true,
+      newerOnly: p.transferNewerOnly === true
+    }),
     speedLimitKB:
       typeof p.speedLimitKB === 'number' && p.speedLimitKB > 0 && p.speedLimitKB < 10_000_000
         ? Math.floor(p.speedLimitKB)

@@ -2,7 +2,10 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   choosePlayback,
+  decodeSubtitleText,
+  embeddedSubtitleTracks,
   ffmpegArgs,
+  h264Encoder,
   isVideoFile,
   parseByteRange,
   parseFfmpegProgress,
@@ -200,6 +203,30 @@ test('ffmpeg arguments differ correctly between remux and transcode', () => {
   assert.ok(args.some((a) => a.includes("scale='min(1920,iw)':-2")))
 })
 
+test('a hardware encoder replaces libx264, with its device and download-free upload chain', () => {
+  const hevc = probe({ video: { ...probe().video!, codec: 'hevc', width: 3840, height: 2160 } })
+
+  // software only, as the tests above assume
+  assert.deepEqual(h264Encoder(undefined, 0).video.slice(0, 2), ['-c:v', 'libx264'])
+  assert.deepEqual(h264Encoder(undefined, 0).filters, [])
+
+  // VAAPI: the render node is an input option, and the scale happens before one upload
+  const vaapi = choosePlayback(hevc, {
+    ext: 'mkv',
+    encoders: { ...encoders, h264: false, hw: { name: 'vaapi', device: '/dev/dri/renderD128' } }
+  })
+  assert.equal(vaapi.mode, 'transcode')
+  if (vaapi.mode !== 'transcode') throw new Error('expected transcode')
+  const hwArgs = ffmpegArgs(vaapi, 'in.mkv', 'out.mp4', { name: 'vaapi', device: '/dev/dri/renderD128' })
+  assert.deepEqual(hwArgs.slice(6, 9), ['-vaapi_device', '/dev/dri/renderD128', '-i'])
+  assert.equal(hwArgs.includes('libx264'), false)
+  assert.ok(hwArgs.includes('h264_vaapi'))
+  assert.equal(hwArgs[hwArgs.indexOf('-vf') + 1], "scale='min(1920,iw)':-2,format=nv12,hwupload")
+
+  // a VAAPI encoder with no render node is not usable: fall back instead of emitting a broken run
+  assert.ok(ffmpegArgs(vaapi, 'in.mkv', 'out.mp4', { name: 'vaapi' }).includes('libx264'))
+})
+
 test('progress lines report microseconds and clamp to 100%', () => {
   assert.equal(parseFfmpegProgress('out_time_us=5000000\nprogress=continue\n', 10), 50)
   assert.equal(parseFfmpegProgress('out_time_ms=2000000\n', 10), 20)
@@ -220,18 +247,58 @@ test('sibling SRT/VTT files become subtitle candidates, other files are ignored'
     'movie.srt',
     'movie.fa.srt',
     'movie.en.vtt',
+    'movie.fa.ass',
     'other.srt',
-    'movie.txt'
+    'movie.txt',
+    'movie.sub'
   ])
   assert.deepEqual(
     got.map((x) => ({ label: x.label, lang: x.lang })),
     [
       { label: 'CC', lang: '' },
       { label: 'EN', lang: 'en' },
+      { label: 'FA', lang: 'fa' },
       { label: 'FA', lang: 'fa' }
     ]
   )
   assert.equal(got[1].file.endsWith('movie.en.vtt'), true)
+})
+
+test('embedded text subtitles become named tracks and bitmap ones are skipped', () => {
+  const stream = (index: number, codec: string, language: string, title = '') => ({
+    index,
+    type: 'subtitle' as const,
+    codec,
+    width: 0,
+    height: 0,
+    channels: 0,
+    language,
+    title
+  })
+  const got = embeddedSubtitleTracks([
+    stream(2, 'subrip', 'fa', 'Persian'),
+    stream(3, 'hdmv_pgs_subtitle', 'en', 'Signs'),
+    stream(4, 'ass', 'fa'),
+    stream(5, 'mov_text', '', ''),
+    stream(6, 'subrip', '', 'Persian')
+  ])
+  assert.deepEqual(got, [
+    { label: 'Persian', lang: 'fa', stream: 2 },
+    { label: 'FA', lang: 'fa', stream: 4 },
+    { label: 'CC', lang: '', stream: 5 },
+    { label: 'Persian 2', lang: '', stream: 6 }
+  ])
+})
+
+test('external subtitle text survives UTF-16, Windows-1256 and Windows-1252 files', () => {
+  const utf8 = Buffer.from('00:00:01,000 --> 00:00:02,000\nسلام دنیا\n', 'utf8')
+  assert.match(decodeSubtitleText(utf8), /سلام دنیا/)
+  const utf16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('سلام', 'utf16le')])
+  assert.equal(decodeSubtitleText(utf16), 'سلام')
+  // «سلام» in Windows-1256
+  assert.equal(decodeSubtitleText(Buffer.from([0xd3, 0xe1, 0xc7, 0xe3])), 'سلام')
+  // «café» in Windows-1252
+  assert.equal(decodeSubtitleText(Buffer.from([0x63, 0x61, 0x66, 0xe9])), 'café')
 })
 
 test('external cues are lifted above the controls unless the file says otherwise', () => {

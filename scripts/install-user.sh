@@ -13,6 +13,10 @@ DESKTOP="$HOME/.local/share/applications/max-file-manager.desktop"
 ICON="$HOME/.local/share/icons/hicolor/512x512/apps/max-file-manager.png"
 VERSION="$(node -p "require('$APP_DIR/package.json').version" 2>/dev/null || echo unknown)"
 
+if [ ! -f "$SRC/resources/app.asar" ] || [ -n "$(find "$APP_DIR/out" -newer "$SRC/resources/app.asar" 2>/dev/null | head -n 1)" ]; then
+  (cd "$APP_DIR" && npx electron-builder --linux dir)
+fi
+
 if [ ! -x "$SRC/max-file-manager" ]; then
   echo "no packaged build in $SRC" >&2
   echo "run: npm run dist:linux" >&2
@@ -39,11 +43,6 @@ fi
 if [ "$SANDBOX_OK" != 1 ]; then
   set -- --no-sandbox "$@"
 fi
-# Electron's transparent frameless window is reliable on XWayland; GNOME/KDE Wayland sessions
-# export DISPLAY, so prefer X11 there and keep the native Wayland path elsewhere.
-if [ "${XDG_SESSION_TYPE:-}" = "wayland" ] && [ -n "${DISPLAY:-}" ]; then
-  set -- --ozone-platform=x11 "$@"
-fi
 exec "$HERE/max-file-manager" "$@"
 EOF
 chmod +x "$LAUNCHER"
@@ -54,7 +53,7 @@ cat > "$DESKTOP" <<EOF
 [Desktop Entry]
 Type=Application
 Version=1.0
-Name=Max File Manager
+Name=Max. File Manager
 Name[fa]=مدیر فایل مکس
 Comment=Dual-pane file manager with sync, rsync, age encryption and restic versions
 Comment[fa]=مدیر فایل دوپنجره با همگام‌سازی، rsync، رمز age و نسخه‌های restic
@@ -72,7 +71,7 @@ chmod 644 "$DESKTOP"
 command -v update-desktop-database >/dev/null && update-desktop-database "$HOME/.local/share/applications" || true
 command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" >/dev/null 2>&1 || true
 
-echo "installed Max File Manager $VERSION"
+echo "installed Max. File Manager $VERSION"
 echo "  app     : $DEST"
 echo "  command : $HOME/.local/bin/max-file-manager"
 echo "  drawer  : $DESKTOP"

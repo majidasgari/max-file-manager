@@ -20,7 +20,7 @@ function useNote(): { note: string; say(msg: string): void } {
 }
 
 /** Shared bootstrap: preferences, theme and the language of the main window. */
-function useStandalonePrefs(): Prefs | null {
+export function useStandalonePrefs(): Prefs | null {
   const [prefs, setPrefs] = useState<Prefs | null>(null)
   useEffect(() => {
     let live = true
@@ -144,7 +144,7 @@ export function StandaloneEditor({ path }: { path: string }) {
   const { note, say } = useNote()
   if (!prefs) return <div className="boot">{t('در حال باز کردن…')}</div>
   return (
-    <div className="standalone-editor">
+    <div className={'standalone-editor side-' + prefs.titlebarSide}>
       <Editor
         path={path}
         theme={prefs.theme === 'system'
@@ -156,10 +156,12 @@ export function StandaloneEditor({ path }: { path: string }) {
         onClose={() => void api.window.close()}
         onNote={say}
         onSaved={() => undefined}
+        pdfSplit={prefs.pdfSplit}
+        onPdfSplit={(share) => void api.state.patchPrefs({ pdfSplit: share })}
       />
       {/* the editor header has no caption buttons; this window needs them to be closable */}
       {prefs.titlebar === 'app' && (
-        <div className="standalone-winbtns">
+        <div className={'standalone-winbtns side-' + prefs.titlebarSide}>
           <WindowButtons
             theme={prefs.titlebarButtons}
             side={prefs.titlebarSide}

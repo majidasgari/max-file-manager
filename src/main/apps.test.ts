@@ -18,6 +18,7 @@ import {
   runFile,
   systemOpenCommand,
   winRunnableExt,
+  needsShellHandOff,
   windowsArgv,
   windowsFileManagerCommand
 } from './apps.ts'
@@ -75,8 +76,8 @@ test('macOS and Windows hand the file to the OS launcher, Linux stays on .deskto
 
 test('windowsFileManagerCommand quotes the app and the folder placeholder', () => {
   assert.equal(
-    windowsFileManagerCommand('C:\\Program Files\\Max File Manager.exe', 'C:\\app', true),
-    '"C:\\Program Files\\Max File Manager.exe" "%1"'
+    windowsFileManagerCommand('C:\\Program Files\\Max. File Manager.exe', 'C:\\app', true),
+    '"C:\\Program Files\\Max. File Manager.exe" "%1"'
   )
   // a checkout runs through electron.exe with the app directory as the first argument
   assert.equal(
@@ -246,4 +247,15 @@ test('runFile really starts the file, in its own folder', async () => {
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+test('a refused Windows exe start falls back to the shell, which can raise UAC', () => {
+  // ERROR_ELEVATION_REQUIRED reaches Node as EACCES: an installer whose manifest asks for admin
+  assert.equal(needsShellHandOff('C:\\dl\\setup.exe', 'EACCES', 'win32'), true)
+  assert.equal(needsShellHandOff('C:\\dl\\setup.exe', 'EPERM', 'win32'), true)
+  // only a refused start: a missing file is a real error, and an msi already goes through msiexec
+  assert.equal(needsShellHandOff('C:\\dl\\setup.exe', 'ENOENT', 'win32'), false)
+  assert.equal(needsShellHandOff('C:\\dl\\setup.msi', 'EACCES', 'win32'), false)
+  // the elevation rule is Windows-only
+  assert.equal(needsShellHandOff('/tmp/setup.exe', 'EACCES', 'linux'), false)
 })

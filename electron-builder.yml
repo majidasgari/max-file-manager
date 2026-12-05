@@ -1,5 +1,5 @@
 appId: tech.performai.maxfilemanager
-productName: Max File Manager
+productName: Max. File Manager
 directories:
   output: release
 files:
@@ -15,6 +15,17 @@ files:
 extraResources:
   - from: build/icon.png
     to: icon.png
+  # standalone gallery/editor/player windows carry a different icon in the taskbar
+  - from: build/icon-gallery.png
+    to: icon-gallery.png
+  - from: build/icon-editor.png
+    to: icon-editor.png
+  - from: build/icon-music.png
+    to: icon-music.png
+  - from: build/icon-video.png
+    to: icon-video.png
+  - from: build/icon-epub.png
+    to: icon-epub.png
 # نام ثابت و بدون فاصله برای فایل‌های ریلیز (ویندوز/مک/لینوکس)
 artifactName: ${name}-${version}-${os}-${arch}.${ext}
 linux:
@@ -23,6 +34,11 @@ linux:
     - deb
   category: FileManager
   synopsis: Dual-pane file manager
+  extraResources:
+    # org.freedesktop.FileManager1 bridge («open containing folder» in Firefox, Chrome, Telegram…)
+    # has to live outside app.asar to be executable, and only the Linux desktop asks for that name
+    - from: src/main/filemanager1-bridge.py
+      to: filemanager1-bridge.py
   # Keep the installed .desktop filename in sync with desktopName: Electron uses it as the
   # Wayland app_id, and StartupWMClass must match the real WM_CLASS for the launcher to
   # associate the window (otherwise the app drawer keeps spinning).

@@ -17,12 +17,11 @@ type Props = {
   marks: string[]
   /** custom bookmark titles (path → title); empty means «use the folder name» */
   markNames?: Record<string, string>
-  onRenameMark?(path: string, title: string | null): void
+  /** the app opens the rename dialog for this bookmark (context menu and double-click) */
+  onRenameMark?(path: string): void
   /** folders expanded under Places, remembered by the app across restarts */
   treeExpanded?: string[]
   onTreeToggle?(path: string, open: boolean): void
-  /** the app asks the row to open its inline editor (context-menu «Rename») */
-  renameRequest?: { path: string; tick: number } | null
   onMarkMenu?(path: string, x: number, y: number): void
   /** each bookmark's own folder colour/icon, resolved once by the app */
   markIcons: Record<string, { color?: string; icon?: string }>
@@ -60,6 +59,13 @@ type Props = {
   clouds?: CloudView
   onCloud?(binding: CloudBinding): void
   onManageClouds?(): void
+  onCloudMenu?(binding: CloudBinding, x: number, y: number): void
+  /** vertical tab strip, rendered above Places when the tabs live in the sidebar */
+  tabsSlot?: React.ReactNode
+  /** number of open tabs, shown as the section badge */
+  tabsCount?: number
+  /** "+" next to the tab count (the strip no longer draws its own in the sidebar) */
+  onTabNew?(): void
 }
 
 export function Sidebar({
@@ -71,7 +77,6 @@ export function Sidebar({
   onTreeToggle,
   markNames,
   onRenameMark,
-  renameRequest,
   onMarkMenu,
   markIcons,
   iconSet,
@@ -100,29 +105,13 @@ export function Sidebar({
   onSyncJob,
   clouds,
   onCloud,
-  onManageClouds
+  onManageClouds,
+  onCloudMenu,
+  tabsSlot,
+  tabsCount,
+  onTabNew
 }: Props) {
   const [dragMarkIdx, setDragMarkIdx] = useState<number | null>(null)
-  /** path of the bookmark whose title is being edited inline */
-  const [renaming, setRenaming] = useState<string | null>(null)
-  const [renameDraft, setRenameDraft] = useState('')
-  const renameInput = useRef<HTMLInputElement | null>(null)
-  useEffect(() => {
-    if (renameRequest?.path) {
-      setRenaming(renameRequest.path)
-      setRenameDraft(markNames?.[renameRequest.path] ?? '')
-    }
-    // only a new request (tick) re-opens the editor
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [renameRequest?.tick])
-  useEffect(() => {
-    if (renaming) renameInput.current?.select()
-  }, [renaming])
-  const commitRename = (path: string, value: string) => {
-    const name = value.trim()
-    onRenameMark?.(path, name ? name : null)
-    setRenaming(null)
-  }
   const [dropMarkTarget, setDropMarkTarget] = useState<{ idx: number; place: 'before' | 'after' } | null>(null)
   /** Expanded tree nodes in «Places», and the sub-folders already read for them (lazy). */
   const [treeOpenLocal, setTreeOpenLocal] = useState<Set<string>>(() => new Set())
@@ -350,6 +339,37 @@ export function Sidebar({
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
+      {tabsSlot && (
+        <>
+          <div className="side-section-head">
+            <button
+              type="button"
+              className="side-section-toggle"
+              onClick={() => toggleSection('tabs')}
+              aria-expanded={!isCollapsed('tabs')}
+            >
+              <span className="side-twisty">
+                {!isCollapsed('tabs') ? <ChevronDownIcon size={11} /> : <ChevronLeftIcon size={11} />}
+              </span>
+              <span className="side-title">{t('تب‌ها')}</span>
+              {typeof tabsCount === 'number' && tabsCount > 0 && (
+                <span className="side-section-badge">{fa(tabsCount)}</span>
+              )}
+            </button>
+            {onTabNew && (
+              <button
+                type="button"
+                className="side-section-add"
+                title={t('تب نو (Ctrl+T)')}
+                onClick={onTabNew}
+              >
+                <PlusIcon size={12} />
+              </button>
+            )}
+          </div>
+          {!isCollapsed('tabs') && tabsSlot}
+        </>
+      )}
       <div
         className="side-head"
         onPointerDown={onPointerDownHead}
@@ -534,7 +554,16 @@ export function Sidebar({
           const account = clouds.accounts.find((a) => a.id === b.accountId)
           const st = clouds.status.find((s) => s.bindingId === b.id)
           return (
-            <div key={b.id} className="tree-row side-cloud">
+            <div
+              key={b.id}
+              className="tree-row side-cloud"
+              onContextMenu={(ev) => {
+                if (!onCloudMenu) return
+                ev.preventDefault()
+                ev.stopPropagation()
+                onCloudMenu(b, ev.clientX, ev.clientY)
+              }}
+            >
               <span className="twisty" />
               <div className="side-cloud-body">
                 <button
@@ -680,8 +709,7 @@ export function Sidebar({
                 onDoubleClick={(ev) => {
                   ev.preventDefault()
                   ev.stopPropagation()
-                  setRenaming(m)
-                  setRenameDraft(markNames?.[m] ?? '')
+                  onRenameMark?.(m)
                 }}
               >
                 <EntryIcon
@@ -698,29 +726,7 @@ export function Sidebar({
                     icon: markIcons[m]?.icon
                   }}
                 />
-                {renaming === m ? (
-                  <input
-                    ref={renameInput}
-                    className="mark-rename"
-                    dir="auto"
-                    value={renameDraft}
-                    onChange={(e) => setRenameDraft(e.target.value)}
-                    onClick={(e) => e.stopPropagation()}
-                    onBlur={() => commitRename(m, renameDraft)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault()
-                        commitRename(m, renameDraft)
-                      }
-                      if (e.key === 'Escape') {
-                        e.preventDefault()
-                        setRenaming(null)
-                      }
-                    }}
-                  />
-                ) : (
-                  <span>{markNames?.[m] || baseName(m)}</span>
-                )}
+                <span>{markNames?.[m] || baseName(m)}</span>
               </button>
               <button
                 className="x"

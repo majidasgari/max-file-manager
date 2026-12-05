@@ -155,7 +155,7 @@ export async function profileLabel(provider: OAuthProviderId, access: string): P
   }
 }
 
-const DONE_PAGE = `<!doctype html><meta charset="utf-8"><title>Max File Manager</title>
+const DONE_PAGE = `<!doctype html><meta charset="utf-8"><title>Max. File Manager</title>
 <body style="font:15px system-ui;padding:40px;background:#14161b;color:#dfe3ea">
 <h2 style="font-weight:600">اتصال انجام شد</h2>
 <p>می‌توانی این تب را ببندی و به مکس برگردی.</p></body>`

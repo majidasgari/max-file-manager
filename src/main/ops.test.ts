@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { createSymlink, freeName, remove, symlinkType } from './ops.ts'
+import { createSymlink, freeName, remove, removePermanent, symlinkType } from './ops.ts'
 
 const tmp = () => fs.mkdtemp(path.join(os.tmpdir(), 'mfm-'))
 const exists = (p: string) => fs.access(p).then(() => true, () => false)
@@ -28,6 +28,56 @@ test('remove: relative paths are refused', async () => {
   const r = await remove(['relative/path'])
   assert.equal(r.done, 0)
   assert.match(r.errors[0], /absolute/)
+})
+
+test('removePermanent walks a folder and reports every file once', async () => {
+  const root = await tmp()
+  const dir = path.join(root, 'junk')
+  await fs.mkdir(path.join(dir, 'sub'), { recursive: true })
+  await fs.writeFile(path.join(dir, 'a.bin'), Buffer.alloc(1024, 1))
+  await fs.writeFile(path.join(dir, 'sub', 'b.bin'), Buffer.alloc(2048, 2))
+
+  const seen: string[] = []
+  let bytes = 0
+  await removePermanent(dir, {
+    onFile: (p, size) => {
+      seen.push(path.basename(p))
+      bytes += size
+    }
+  })
+  assert.deepEqual(seen.sort(), ['a.bin', 'b.bin'])
+  assert.equal(bytes, 3 * 1024)
+  assert.equal(await exists(dir), false)
+})
+
+test('removePermanent unlinks a symlink instead of following it', async () => {
+  const root = await tmp()
+  const real = path.join(root, 'real')
+  const link = path.join(root, 'link')
+  await fs.mkdir(real)
+  await fs.writeFile(path.join(real, 'keep.txt'), 'x')
+  await fs.symlink(real, link)
+
+  await removePermanent(link)
+  assert.equal(await exists(link), false)
+  assert.ok(await exists(path.join(real, 'keep.txt')), 'the target is untouched')
+})
+
+test('removePermanent stops on cancel and leaves the rest', async () => {
+  const root = await tmp()
+  const dir = path.join(root, 'junk')
+  await fs.mkdir(dir)
+  for (const n of ['a', 'b', 'c']) await fs.writeFile(path.join(dir, n), 'x')
+  let calls = 0
+  await assert.rejects(
+    () => removePermanent(dir, { cancelled: () => ++calls > 1 }),
+    /cancelled/
+  )
+  assert.ok(await exists(dir), 'the folder is still there')
+})
+
+test('removePermanent refuses a filesystem root', async () => {
+  await assert.rejects(() => removePermanent(path.parse(process.cwd()).root), /filesystem root/)
 })
 
 test('freeName dodges an existing name', async () => {

@@ -1,11 +1,31 @@
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { t } from './i18n.ts'
+import { api } from './api'
 import type { Job, SyncProgress } from './api'
 import { fa, fmtSize } from './format'
 import { durationText } from './sync-view.ts'
-import { CopyIcon, MoveIcon, PauseIcon, PlayIcon, SwapIcon, XIcon } from './Icons'
+import { ChevronDownIcon, GaugeIcon, SwapIcon, XIcon } from './Icons'
+import {
+  isLiveJob,
+  JobCard,
+  JobFiles,
+  jobEta,
+  jobKindText,
+  jobPct,
+  JobIcon,
+  STATE_LABEL,
+  useJobLog,
+  type FileTab
+} from './JobCard'
 
 type Props = {
   jobs: Job[]
+  /** pixels the strip leaves free at the side the docked sidebar occupies */
+  inset?: number
+  /** which inline edge that is: `sidebarSide` is inline-relative, so RTL mirrors it */
+  insetSide?: 'start' | 'end'
+  collapsed: boolean
+  onToggleCollapsed(): void
   onPause(id: string): void
   onResume(id: string): void
   onCancel(id: string): void
@@ -18,17 +38,14 @@ type Props = {
   onSyncCancel?(): void
 }
 
-const STATE_LABEL: Record<string, string> = {
-  queued: 'در صف',
-  running: 'در حال اجرا',
-  paused: 'مکث',
-  done: 'انجام شد',
-  cancelled: 'لغو شد',
-  error: 'خطا'
-}
+type Chip = { text: string; tone: string; title?: string }
 
 export function JobsBar({
   jobs,
+  inset = 0,
+  insetSide = 'start',
+  collapsed,
+  onToggleCollapsed,
   onPause,
   onResume,
   onCancel,
@@ -39,7 +56,29 @@ export function JobsBar({
   onSyncResume,
   onSyncCancel
 }: Props) {
-  if (!jobs.length && !sync) return null
+  /** the job whose per-file panel is open (one at a time) */
+  const [openId, setOpenId] = useState<string | null>(null)
+  const [tab, setTab] = useState<FileTab>('all')
+  const openCard = useRef<HTMLDivElement | null>(null)
+
+  const openJob = jobs.find((j) => j.id === openId) ?? null
+  // refetch while the open job moves
+  const sig = openJob
+    ? `${openJob.state}:${openJob.filesDone}:${openJob.skipped ?? 0}:${openJob.errors.length}`
+    : ''
+  const { log: openLog, loading } = useJobLog(openId, sig)
+  useEffect(() => {
+    if (openId) openCard.current?.scrollIntoView({ block: 'nearest' })
+  }, [openId])
+
+  const toggleFiles = (id: string) => {
+    setOpenId((cur) => (cur === id ? null : id))
+    setTab('all')
+  }
+
+  const syncLive = !!sync && sync.state === 'running'
+  // nothing to show: no rows and no running sync means no strip at all
+  if (!jobs.length && !syncLive) return null
   const syncPct = sync
     ? sync.bytesTotal
       ? Math.min(100, Math.round((sync.bytesDone / sync.bytesTotal) * 100))
@@ -47,104 +86,196 @@ export function JobsBar({
         ? Math.min(100, Math.round((sync.filesDone / sync.files) * 100))
         : 0
     : 0
+  const count = (state: Job['state']) => jobs.filter((j) => j.state === state).length
+  const running = count('running') + (syncLive ? 1 : 0)
+  const queued = count('queued')
+  const finished = count('done') + count('cancelled') + count('error')
+  const failed = count('error')
+  // collapsed, the header still carries the whole run: bytes over bytes, not a job count
+  const bytes = jobs.reduce((s, j) => s + (j.bytes || 0), 0)
+  const doneBytes = jobs.reduce((s, j) => s + (j.state === 'done' ? j.bytes || 0 : j.done || 0), 0)
+  const overall = bytes
+    ? Math.min(100, Math.round((doneBytes / bytes) * 100))
+    : running || queued
+      ? null
+      : 100
+  const shown = syncLive ? syncPct : overall
+  // running first, finished last; the sort is stable so the queue keeps its order
+  const ORDER: Record<Job['state'], number> = {
+    running: 0,
+    paused: 1,
+    queued: 2,
+    error: 3,
+    cancelled: 4,
+    done: 5
+  }
+  const rows = [...jobs].sort((a, b) => ORDER[a.state] - ORDER[b.state])
+
   return (
-    <div className="jobs">
+    <div
+      className={'jobs' + (collapsed ? ' collapsed' : '')}
+      data-inset-side={inset > 0 ? insetSide : 'none'}
+      style={inset > 0 ? ({ '--jobs-inset': inset + 'px' } as CSSProperties) : undefined}
+    >
       <div className="jobs-head">
-        <span className="jobs-title">{t(t('عملیات‌ها'))}</span>
-        <span className="pill">
-          {t('{n} در حال اجرا', {
-            n: fa(jobs.filter((j) => j.state === 'running').length + (sync?.state === 'running' ? 1 : 0))
-          })}
-        </span>
-        <span className="spacer" />
-        <button className="tb" title={t(t('پاک کردن تمام‌شده‌ها'))} onClick={onClear}>
-          <XIcon size={12} />
+        <button
+          className="jobs-toggle"
+          title={collapsed ? t('باز کردن نوار عملیات‌ها') : t('جمع کردن نوار عملیات‌ها')}
+          aria-expanded={!collapsed}
+          onClick={onToggleCollapsed}
+        >
+          <span className="jobs-mark">
+            <GaugeIcon />
+          </span>
+          <span className="jobs-title">{t('عملیات‌ها')}</span>
+          <ChevronDownIcon size={13} />
         </button>
-      </div>
-      <div className="jobs-list">
-        {sync && sync.state === 'running' && (
-          <div className={'job running' + (syncPaused ? ' paused' : '')}>
-            <span className="ic">
-              <SwapIcon />
-            </span>
-            <span className="job-label" dir="auto" title={sync.current}>
-              {t('همگام‌سازی')} · {sync.current || '…'}
-            </span>
-            <span className="bar">
-              <i style={{ width: syncPct + '%' }} />
-            </span>
-            <span className="job-meta">
-              {t('{n}٪', { n: fa(syncPct) })} · {fmtSize(sync.bytesDone, false)}
-              {sync.speed ? ` · ${fmtSize(sync.speed, false)}/s` : ''}
-              {sync.etaMs != null ? ` · ${t('{t} باقی', { t: fa(durationText(sync.etaMs)) })}` : ''}
-              {' · '}
-              {t('{n} از {m}', { n: fa(sync.filesDone), m: fa(sync.files) })}
-            </span>
-            <span className="spacer" />
-            <button
-              className="tb"
-              title={syncPaused ? t('ادامه') : t('مکث')}
-              onClick={() => (syncPaused ? onSyncResume?.() : onSyncPause?.())}
-            >
-              {syncPaused ? <PlayIcon /> : <PauseIcon />}
-            </button>
-            <button className="tb" title={t('لغو')} onClick={() => onSyncCancel?.()}>
-              <XIcon size={12} />
-            </button>
-          </div>
+        {running > 0 && (
+          <span className="jobs-chip run">{t('{n} در حال اجرا', { n: fa(running) })}</span>
         )}
-        {jobs.map((j) => {
-          const pct = j.bytes ? Math.min(100, Math.round((j.done / j.bytes) * 100)) : j.state === 'done' ? 100 : 0
-          const live = j.state === 'running' || j.state === 'paused' || j.state === 'queued'
-          return (
-            <div key={j.id} className={'job ' + j.state}>
-              <span className="ic">{j.kind === 'copy' ? <CopyIcon /> : <MoveIcon />}</span>
-              <span className="job-label" dir="auto" title={j.current || j.label}>
-                {j.label || '…'}
-              </span>
-              <span className="bar">
-                <i style={{ width: pct + '%' }} />
-              </span>
-              <span className="job-meta">
-                {j.state === 'running'
-                  ? `${t('{n}٪', { n: fa(pct) })} · ${fmtSize(j.done, false)} · ${fmtSize(j.speed, false)}/${t('ث')}${
-                      j.speed > 0 && j.bytes > j.done
-                        ? ` · ${t('{t} باقی', {
-                            t: fa(durationText(((j.bytes - j.done) / j.speed) * 1000))
-                          })}`
-                        : ''
-                    }`
-                  : t(STATE_LABEL[j.state])}
-              </span>
-              <span className="spacer" />
-              {!!j.skipped && (
-                <span className="job-skip" title={t(t('با فیلتر انتقال رد شد'))}>
-                  {t('{n} رد‌شده', { n: fa(j.skipped) })}
-                </span>
-              )}
-              {j.errors.length > 0 && (
-                <span className="job-err" title={j.errors.join('\n')}>
-                  {t('{n} خطا', { n: fa(j.errors.length) })}
-                </span>
-              )}
-              {(j.state === 'running' || j.state === 'paused') && (
-                <button
-                  className="tb"
-                  title={j.state === 'paused' ? t('ادامه') : t('مکث')}
-                  onClick={() => (j.state === 'paused' ? onResume(j.id) : onPause(j.id))}
-                >
-                  {j.state === 'paused' ? <PlayIcon /> : <PauseIcon />}
-                </button>
-              )}
-              {live && (
-                <button className="tb" title={t(t('لغو'))} onClick={() => onCancel(j.id)}>
-                  <XIcon size={12} />
-                </button>
-              )}
-            </div>
-          )
-        })}
+        {queued > 0 && <span className="jobs-chip">{t('{n} در صف', { n: fa(queued) })}</span>}
+        {finished > 0 && (
+          <span className="jobs-chip ok">{t('{n} انجام شد', { n: fa(finished) })}</span>
+        )}
+        {failed > 0 && <span className="jobs-chip bad">{t('{n} خطا', { n: fa(failed) })}</span>}
+        <span className="spacer" />
+        {collapsed && (
+          <span className="jobs-agg" title={t('{n} از {m}', { n: fmtSize(doneBytes, false), m: fmtSize(bytes, false) })}>
+            <span className={'jobs-aggbar' + (shown == null ? ' scan' : '')}>
+              <i style={{ width: (shown ?? 35) + '%' }} />
+            </span>
+            <span dir="ltr">{shown == null ? '…' : `${fa(shown)}٪`}</span>
+          </span>
+        )}
+        {finished > 0 && (
+          <button className="tb" title={t('پاک کردن تمام‌شده‌ها')} onClick={onClear}>
+            <XIcon size={12} />
+          </button>
+        )}
       </div>
+
+      {!collapsed && (
+        <div className="jobs-list">
+          {sync && syncLive && (
+            <JobCard
+              tone={syncPaused ? 'paused' : 'running'}
+              stateText={syncPaused ? t('مکث') : t('در حال اجرا')}
+              icon={<SwapIcon size={15} />}
+              label={`${t('همگام‌سازی')} · ${sync.current || '…'}`}
+              title={sync.current}
+              kind={t('همگام‌سازی')}
+              pct={syncPct}
+              paused={syncPaused}
+              onPause={() => (syncPaused ? onSyncResume?.() : onSyncPause?.())}
+              onCancel={() => onSyncCancel?.()}
+              meta={
+                <>
+                  <span>
+                    {t('{n} از {m}', {
+                      n: fmtSize(sync.bytesDone, false),
+                      m: fmtSize(sync.bytesTotal ?? 0, false)
+                    })}
+                  </span>
+                  {!!sync.speed && <span>{fmtSize(sync.speed, false)}/s</span>}
+                  {sync.etaMs != null && (
+                    <span>{t('{t} باقی', { t: fa(durationText(sync.etaMs)) })}</span>
+                  )}
+                  <span>{t('{n} از {m} فایل', { n: fa(sync.filesDone), m: fa(sync.files) })}</span>
+                </>
+              }
+            />
+          )}
+          {rows.map((j) => {
+            const pct = jobPct(j)
+            const eta = jobEta(j)
+            const live = isLiveJob(j)
+            const chips: Chip[] = []
+            if (j.skipped) chips.push({ text: t('{n} رد‌شده', { n: fa(j.skipped) }), tone: 'warn', title: t('با فیلتر انتقال رد شد') })
+            if (j.overwrites)
+              chips.push({
+                text: t('{n} رونویسی', { n: fa(j.overwrites) }),
+                tone: 'warn',
+                title: t('جای فایل موجود در مقصد نوشته شد')
+              })
+            if (j.errors.length)
+              chips.push({ text: t('{n} خطا', { n: fa(j.errors.length) }), tone: 'bad', title: j.errors.join('\n') })
+            return (
+              <JobCard
+                key={j.id}
+                tone={j.state}
+                stateText={t(STATE_LABEL[j.state])}
+                icon={<JobIcon job={j} />}
+                label={j.label}
+                title={j.current || j.label}
+                kind={jobKindText(j)}
+                dest={j.dest || undefined}
+                pct={pct}
+                chips={chips}
+                paused={j.state === 'paused'}
+                onPause={
+                  live && j.state !== 'queued'
+                    ? () => (j.state === 'paused' ? onResume(j.id) : onPause(j.id))
+                    : undefined
+                }
+                onCancel={live ? () => onCancel(j.id) : undefined}
+                meta={
+                  <>
+                    {j.state === 'running' && (
+                      <>
+                        <span>
+                          {t('{n} از {m}', {
+                            n: fmtSize(j.done, false),
+                            m: fmtSize(j.bytes, false)
+                          })}
+                        </span>
+                        {!!j.speed && <span>{fmtSize(j.speed, false)}/s</span>}
+                        {eta != null && (
+                          <span>{t('{t} باقی', { t: fa(durationText(eta)) })}</span>
+                        )}
+                        {j.current && j.current !== j.label && (
+                          <span className="job-cur" dir="auto" title={j.current}>
+                            {j.current}
+                          </span>
+                        )}
+                      </>
+                    )}
+                    {j.state === 'paused' && (
+                      <span>{t('{n} از {m}', { n: fmtSize(j.done, false), m: fmtSize(j.bytes, false) })}</span>
+                    )}
+                    {j.state === 'queued' && <span>{t('در انتظار شروع')}</span>}
+                    {(j.state === 'done' || j.state === 'cancelled' || j.state === 'error') &&
+                      (j.bytes || j.done) > 0 && (
+                        <span>{fmtSize(j.bytes || j.done, false)}</span>
+                      )}
+                    {!!j.files && (
+                      <span>
+                        {j.kind === 'delete'
+                          ? t('{n} از {m} مورد', { n: fa(j.filesDone), m: fa(j.files) })
+                          : t('{n} از {m} فایل', { n: fa(j.filesDone), m: fa(j.files) })}
+                      </span>
+                    )}
+                  </>
+                }
+                filesOpen={openId === j.id}
+                onToggleFiles={() => toggleFiles(j.id)}
+                cardRef={(el) => {
+                  if (j.id === openId) openCard.current = el
+                }}
+              >
+                {openId === j.id && (
+                  <JobFiles
+                    log={openLog}
+                    tab={tab}
+                    onTab={setTab}
+                    loading={loading}
+                    kind={j.kind}
+                  />
+                )}
+              </JobCard>
+            )
+          })}
+        </div>
+      )}
     </div>
   )
 }

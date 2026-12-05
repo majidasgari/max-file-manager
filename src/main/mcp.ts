@@ -69,6 +69,7 @@ const TOOLS: McpTool[] = [
 
   // ── transfers and undo ─────────────────────────────────────────────────────
   { name: 'jobs_list', description: 'transfer jobs and progress', read: true, input: {} },
+  { name: 'job_files', description: 'per-file log of one job (copy, move or delete): copied/removed, skipped by the filters and failed, with sizes and reasons', read: true, input: { id: 'string' } },
   { name: 'undo_depth', description: 'how many transfers can still be undone', read: true, input: {} },
 
   // ── window and preferences ─────────────────────────────────────────────────
@@ -88,14 +89,16 @@ const TOOLS: McpTool[] = [
   { name: 'create_file', description: 'create a new empty file or with text', read: false, input: { dir: 'string', name: 'string', content: 'string?' } },
   { name: 'rename', description: 'rename one file (never overwrites)', read: false, input: { path: 'string', name: 'string' } },
   { name: 'rename_many', description: 'rename many files in one batch', read: false, input: { pairs: 'object[]' } },
-  { name: 'copy', description: 'queue a copy into a local folder or remote URI (any direction)', read: false, input: { paths: 'string[]', dest: 'string', skipExisting: 'boolean?', newerOnly: 'boolean?', limitBps: 'number?' } },
-  { name: 'move', description: 'queue a move into a local folder or remote URI (any direction)', read: false, input: { paths: 'string[]', dest: 'string', skipExisting: 'boolean?', newerOnly: 'boolean?', limitBps: 'number?' } },
-  { name: 'trash', description: 'send to the system trash', read: false, input: { paths: 'string[]' } },
-  { name: 'delete', description: 'permanent delete, needs confirm:true', read: false, input: { paths: 'string[]', confirm: 'boolean' } },
+  { name: 'copy', description: 'queue a copy into a local folder or remote URI (any direction); conflict is keep|overwrite|skip|newer', read: false, input: { paths: 'string[]', dest: 'string', conflict: 'string?', skipExisting: 'boolean?', newerOnly: 'boolean?', limitBps: 'number?' } },
+  { name: 'move', description: 'queue a move into a local folder or remote URI (any direction); conflict is keep|overwrite|skip|newer', read: false, input: { paths: 'string[]', dest: 'string', conflict: 'string?', skipExisting: 'boolean?', newerOnly: 'boolean?', limitBps: 'number?' } },
+  { name: 'trash', description: 'send to the system trash (queued as a delete job with progress)', read: false, input: { paths: 'string[]' } },
+  { name: 'delete', description: 'permanent delete, needs confirm:true (queued as a delete job with progress)', read: false, input: { paths: 'string[]', confirm: 'boolean' } },
   { name: 'symlink', description: 'create a symbolic link', read: false, input: { target: 'string', link: 'string' } },
+  { name: 'shortcut', description: 'create a shortcut in the same folder or on the desktop (.lnk on Windows, symlink elsewhere)', read: false, input: { paths: 'string[]', where: 'string?' } },
   { name: 'chmod', description: 'change permission bits of a path', read: false, input: { path: 'string', mode: 'number' } },
-  { name: 'extract', description: 'extract an archive (never overwrites)', read: false, input: { archive: 'string', dest: 'string', names: 'string[]?' } },
-  { name: 'create_zip', description: 'zip files into a folder', read: false, input: { dir: 'string', name: 'string', sources: 'string[]', level: 'number?' } },
+  { name: 'extract', description: 'extract a zip/tar archive with optional password and conflict policy; smart picks the layout from the archive roots', read: false, input: { archive: 'string', dest: 'string', names: 'string[]?', password: 'string?', conflict: 'string?', subfolder: 'boolean?', smart: 'boolean?', symlinks: 'boolean?' } },
+  { name: 'create_zip', description: 'create a zip/tar archive; zip supports levels, AES/ZipCrypto passwords and comments', read: false, input: { dir: 'string', name: 'string', sources: 'string[]', format: 'string?', level: 'number?', method: 'string?', password: 'string?', encryption: 'string?', comment: 'string?' } },
+  { name: 'archive_verify', description: 'read every archive entry to check CRC/HMAC (zip) without writing', read: true, input: { archive: 'string', password: 'string?', names: 'string[]?' } },
   { name: 'tags_write', description: 'merge ID3v2 tags into mp3 files, keeping unknown frames; an empty string removes a frame; optional cover image or folder cover', read: false, input: { path: 'string?', paths: 'string[]?', fields: 'object', cover: 'string?', coverFromFolder: 'boolean?' } },
   { name: 'tags_number', description: 'number mp3 files in the given order with sequential track numbers', read: false, input: { paths: 'string[]', start: 'number?' } },
   { name: 'export_listing', description: 'write a folder listing as CSV or PDF', read: false, input: { dir: 'string', name: 'string', rows: 'object[]', format: 'string', theme: 'string?' } },
@@ -140,6 +143,7 @@ const TOOLS: McpTool[] = [
   { name: 'search_index', description: 'index folders; wait:false returns at once, then poll search_status', read: false, input: { roots: 'string[]', exclude: 'string[]?', wait: 'boolean?' } },
   { name: 'search_clear', description: 'empty the search index (settings are kept)', read: false, input: {} },
   { name: 'prefs_set', description: 'change preferences; everything is written to SQLite', read: false, input: { patch: 'object' } },
+  { name: 'fonts_list', description: 'bundled UI fonts, imported font files and the current interface font', read: true, input: {} },
   { name: 'settings_export', description: 'write every preference to a JSON file', read: false, input: { path: 'string?' } },
   { name: 'settings_import', description: 'load preferences from a JSON file and apply them', read: false, input: { path: 'string?', apply: 'boolean?' } },
 
@@ -164,6 +168,8 @@ const TOOLS: McpTool[] = [
   { name: 'tab', description: "tab actions: new, close, next, prev, reopen, select, rename, lock, color", read: false, input: { action: 'string', pane: 'number?', path: 'string?', name: 'string?', color: 'string?', on: 'boolean?' } },
   { name: 'bookmark', description: 'add, remove or list bookmarked folders', read: false, input: { action: 'string', path: 'string?' } },
   { name: 'open_editor', description: 'open a text file in the built-in editor', read: false, input: { path: 'string' } },
+  { name: 'open_code', description: 'open a programming file in the optional Monaco code editor window', read: false, input: { path: 'string' } },
+  { name: 'open_epub', description: 'open an EPUB book in the optional foliate reader window', read: false, input: { path: 'string' } },
   { name: 'open_gallery', description: 'open the image gallery', read: false, input: { path: 'string?', pane: 'number?' } },
   { name: 'open_preview', description: 'show or hide the side preview panel', read: false, input: { on: 'boolean', path: 'string?' } },
   { name: 'properties_dialog', description: 'open the properties dialog for a path', read: false, input: { path: 'string' } },

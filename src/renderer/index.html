@@ -2,11 +2,14 @@
 <html lang="en" dir="ltr">
   <head>
     <meta charset="UTF-8" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: mfm: thumb:; media-src 'self' mfm: blob:; connect-src 'self' blob:; frame-src 'self' mfm:; script-src 'self'" />
-    <title>Max File Manager</title>
+    <!-- 'wasm-unsafe-eval' is only for the optional PDF editor (EmbedPDF runs PDFium as WebAssembly);
+         it still forbids eval and new Function, unlike 'unsafe-eval'. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline' blob:; img-src 'self' data: mfm: thumb: blob:; media-src 'self' mfm: blob:; connect-src 'self' blob: data:; frame-src 'self' mfm: mfm-zeta: blob:; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; font-src 'self' data: blob:" />
+    <title>Max. File Manager</title>
   </head>
   <body>
     <div id="root"></div>
+    <div id="portal"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

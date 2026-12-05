@@ -20,6 +20,8 @@ export type CommandId =
   | 'refresh'
   | 'up'
   | 'previewPane'
+  | 'music'
+  | 'videoWindow'
   | 'gallery'
   | 'flat'
   | 'dupes'
@@ -37,6 +39,8 @@ export type CommandId =
   | 'nextTab'
   | 'addressBar'
   | 'toggleView'
+  | 'zoomIn'
+  | 'zoomOut'
   | 'toggleLayout'
   | 'terminal'
   | 'reveal'
@@ -68,10 +72,10 @@ export const COMMANDS: CommandDef[] = [
   { id: 'rename', label: 'تغییر نام', key: 'F2', group: 'file' },
   { id: 'batchRename', label: 'تغییر نام گروهی', key: 'Shift+F2', group: 'file', short: 'تغییر نام گروهی' },
   { id: 'mkdir', label: 'پوشهٔ نو', key: 'F7', group: 'file' },
-  { id: 'trash', label: 'به سطل بازیافت', key: 'F8', group: 'file' },
+  { id: 'trash', label: 'سطل بازیافت', key: 'F8', group: 'file' },
   { id: 'hardDelete', label: 'حذف قطعی', key: 'Shift+Delete', group: 'file', short: 'حذف قطعی' },
   { id: 'size', label: 'محاسبهٔ اندازه', key: 'F9', group: 'file', short: 'اندازه' },
-  { id: 'sync', label: 'همگام‌سازی با پنجرهٔ مقابل', key: 'Ctrl+Shift+Y', group: 'transfer', short: 'همگام‌سازی' },
+  { id: 'sync', label: 'همگام‌کردن', key: 'Ctrl+Shift+Y', group: 'transfer', short: 'همگام‌کردن' },
   { id: 'cloud', label: 'ابرها…', key: 'Ctrl+Shift+U', group: 'transfer' },
   { id: 'diff', label: 'مقایسهٔ دو فایل', key: 'Ctrl+Shift+Z', group: 'file' },
   { id: 'undo', label: 'واگرد', key: 'Ctrl+Z', group: 'file' },
@@ -79,6 +83,8 @@ export const COMMANDS: CommandDef[] = [
   { id: 'refresh', label: 'تازه‌سازی', key: 'Ctrl+R', group: 'view' },
   { id: 'up', label: 'پوشهٔ بالاتر', key: 'Backspace', group: 'view' },
   { id: 'previewPane', label: 'پیش‌نمایش', key: 'F3', group: 'view', short: 'پیش‌نمایش' },
+  { id: 'music', label: 'پخش‌کنندهٔ موسیقی و ویدیو', key: 'Ctrl+M', group: 'view', short: 'موسیقی و ویدیو' },
+  { id: 'videoWindow', label: 'پنجرهٔ ویدیو', key: 'Ctrl+Shift+M', group: 'view', short: 'پنجرهٔ ویدیو' },
   { id: 'gallery', label: 'گالری', key: 'Space', group: 'view' },
   { id: 'flat', label: 'فهرست تخت', key: 'Ctrl+Shift+F', group: 'view' },
   { id: 'dupes', label: 'فایل‌های تکراری', key: 'Ctrl+Shift+D', group: 'view' },
@@ -88,6 +94,8 @@ export const COMMANDS: CommandDef[] = [
   { id: 'hidden', label: 'فایل‌های مخفی', key: 'Ctrl+H', group: 'view' },
   { id: 'bookmark', label: 'نشان‌کردن', key: 'Ctrl+D', group: 'view' },
   { id: 'toggleView', label: 'تعویض نما', key: 'Ctrl+Shift+V', group: 'view' },
+  { id: 'zoomIn', label: 'بزرگ‌نمایی', key: '', group: 'view', short: 'بزرگ‌نمایی' },
+  { id: 'zoomOut', label: 'کوچک‌نمایی', key: '', group: 'view', short: 'کوچک‌نمایی' },
   { id: 'toggleLayout', label: 'یک/دو پنجره', key: 'Ctrl+Shift+L', group: 'window' },
   { id: 'newTab', label: 'تب نو', key: 'Ctrl+T', group: 'tab' },
   { id: 'closeTab', label: 'بستن تب', key: 'Ctrl+W', group: 'tab' },

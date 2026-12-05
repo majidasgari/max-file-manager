@@ -8,6 +8,14 @@ ipcRenderer.on('mcp:ui', (_e, msg) => {
   else uiQueue.push(msg)
 })
 
+// The music window may mount after the main window's first push; keep the latest state here.
+let musicStateListener: ((state: unknown) => void) | null = null
+let lastMusicState: unknown = null
+ipcRenderer.on('music:state', (_e, state) => {
+  lastMusicState = state
+  if (musicStateListener) musicStateListener(state)
+})
+
 // FFmpeg conversion can finish before the panel subscribes; buffer progress/done events.
 let playerListener: ((msg: unknown) => void) | null = null
 const playerQueue: unknown[] = []
@@ -53,17 +61,35 @@ contextBridge.exposeInMainWorld('api', {
   walk: (dir: string, opts: unknown) => ipcRenderer.invoke('fs:walk', dir, opts),
   dupes: (dir: string) => ipcRenderer.invoke('fs:dupes', dir),
   archive: (p: string) => ipcRenderer.invoke('fs:archive', p),
+  archiveExtractOne: (archive: string, name: string) =>
+    ipcRenderer.invoke('fs:archiveExtractOne', { archive, name }),
   registerHotkey: (accel: string) => ipcRenderer.invoke('hotkey:register', accel),
   wineTakeover: (on: boolean, autostart = false) => ipcRenderer.invoke('wine:takeover', on, autostart),
   platform: process.platform,
+  desktop:
+    process.env['XDG_CURRENT_DESKTOP'] ||
+    process.env['XDG_SESSION_DESKTOP'] ||
+    (process.env['KDE_FULL_SESSION'] ? 'KDE' : ''),
   runScript: (command: string, path?: string, dir?: string) =>
     ipcRenderer.invoke('app:runScript', { command, path, dir }),
   runCustomCommand: (command: string, path: string) =>
     ipcRenderer.invoke('app:runCustomCommand', { command, path }),
   openTerminal: (dir: string, shell?: string) => ipcRenderer.invoke('app:terminal', dir, shell),
   terminalOptions: () => ipcRenderer.invoke('app:terminalOptions'),
+  // bundled fonts are renderer assets; these four only carry fonts the person imported
+  fonts: {
+    list: () => ipcRenderer.invoke('fonts:list'),
+    read: (id: string) => ipcRenderer.invoke('fonts:read', String(id)),
+    import: () => ipcRenderer.invoke('fonts:import'),
+    remove: (id: string) => ipcRenderer.invoke('fonts:remove', String(id))
+  },
   reveal: (path: string) => ipcRenderer.invoke('app:reveal', path),
   isDefaultFileManager: () => ipcRenderer.invoke('desktop:isDefaultFileManager'),
+  /** Windows: the header's Control Panel link, opened by Explorer (a shell namespace has no path) */
+  openControlPanel: () => ipcRenderer.invoke('desktop:openControlPanel'),
+  /** KDE/macOS: open the desktop's own settings app from the header */
+  openSystemSettings: () => ipcRenderer.invoke('desktop:openSystemSettings'),
+  hasSystemSettings: () => ipcRenderer.invoke('desktop:hasSystemSettings'),
   setDefaultFileManager: () => ipcRenderer.invoke('desktop:setDefaultFileManager'),
   clearDefaultFileManager: () => ipcRenderer.invoke('desktop:clearDefaultFileManager'),
   dragOut: (files: string[]) => ipcRenderer.send('app:dragOut', files),
@@ -126,6 +152,7 @@ contextBridge.exposeInMainWorld('api', {
   writeTags: (path: string, fields: unknown) => ipcRenderer.invoke('meta:writeTags', { path, fields }),
   audioRead: (paths: string[]) => ipcRenderer.invoke('meta:audioRead', paths),
   audioWrite: (req: unknown) => ipcRenderer.invoke('meta:audioWrite', req),
+  audioDurations: (paths: string[]) => ipcRenderer.invoke('audio:durations', paths),
   saveImageAs: (src: string, dataUrl: string, dest?: string) =>
     ipcRenderer.invoke('image:saveAs', { src, dataUrl, dest }),
   convertImages: (files: string[], opts: unknown) =>
@@ -204,10 +231,15 @@ contextBridge.exposeInMainWorld('api', {
   writeText: (path: string, text: string) => ipcRenderer.invoke('fs:writeText', { path, text }),
   htmlToPdf: (html: string, out: string, theme?: string) =>
     ipcRenderer.invoke('pdf:html', { html, out, theme }),
-  createArchive: (dir: string, name: string, sources: string[], level?: number) =>
-    ipcRenderer.invoke('fs:archiveCreate', { dir, name, sources, level }),
-  extract: (archive: string, names: string[], dest: string) =>
-    ipcRenderer.invoke('fs:extract', { archive, names, dest }),
+  createArchive: (a: Record<string, unknown>) => ipcRenderer.invoke('fs:archiveCreate', a),
+  extract: (a: Record<string, unknown>) => ipcRenderer.invoke('fs:extract', a),
+  verifyArchive: (a: Record<string, unknown>) => ipcRenderer.invoke('fs:archiveVerify', a),
+  cancelArchive: (opId: string) => ipcRenderer.invoke('fs:archiveCancel', opId),
+  onArchiveProgress: (cb: (v: unknown) => void) => {
+    const fn = (_e: unknown, v: unknown) => cb(v)
+    ipcRenderer.on('archive:progress', fn)
+    return () => ipcRenderer.removeListener('archive:progress', fn)
+  },
   getMeta: (dir: string) => ipcRenderer.invoke('meta:get', dir),
   labelPalette: () => ipcRenderer.invoke('meta:labels'),
   setFormat: (dir: string, format: unknown) => ipcRenderer.invoke('meta:setFormat', { dir, format }),
@@ -233,11 +265,15 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.invoke('fs:createFile', dir, name, content),
   symlink: (target: string, linkPath: string) =>
     ipcRenderer.invoke('fs:symlink', target, linkPath),
+  shortcut: (targets: string[], where: 'here' | 'desktop') =>
+    ipcRenderer.invoke('fs:shortcut', { targets, where }),
   renameMany: (pairs: { from: string; to: string }[]) => ipcRenderer.invoke('fs:renameMany', pairs),
   open: (p: string) => ipcRenderer.invoke('shell:open', p),
+  run: (p: string) => ipcRenderer.invoke('shell:run', p),
   clipboard: {
     releaseFiles: () => ipcRenderer.invoke('clipboard:releaseFiles'),
     copyFiles: (paths: string[], cut = false) => ipcRenderer.invoke('clipboard:copyFiles', { paths, cut }),
+    readFiles: () => ipcRenderer.invoke('clipboard:readFiles'),
     writeText: (text: string) => ipcRenderer.invoke('clipboard:writeText', text),
     saveImage: (dir: string, name: string, data: Uint8Array) =>
       ipcRenderer.invoke('clipboard:saveImage', { dir, name, data })
@@ -247,7 +283,9 @@ contextBridge.exposeInMainWorld('api', {
     openWith: (p: string, all = false) => ipcRenderer.invoke('apps:openWith', { path: p, all }),
     setDefault: (p: string, id: string) => ipcRenderer.invoke('apps:setDefault', { path: p, id }),
     default: (p: string) => ipcRenderer.invoke('apps:default', p),
-    launch: (id: string, p: string) => ipcRenderer.invoke('apps:launch', id, p)
+    launch: (id: string, p: string) => ipcRenderer.invoke('apps:launch', id, p),
+    shortcutTarget: (p: string) => ipcRenderer.invoke('apps:shortcutTarget', p),
+    runAdmin: (p: string) => ipcRenderer.invoke('apps:runAdmin', p)
   },
   preview: (p: string, maxKB?: number) => ipcRenderer.invoke('fs:preview', p, maxKB),
   player: {
@@ -255,12 +293,18 @@ contextBridge.exposeInMainWorld('api', {
     cancel: (id: string) => ipcRenderer.invoke('player:cancel', id),
     saveFrame: (path: string, at: number) => ipcRenderer.invoke('player:saveFrame', path, at),
     capabilities: () => ipcRenderer.invoke('player:capabilities'),
+    subtitle: (path: string, stream: number) => ipcRenderer.invoke('player:subtitle', path, stream),
     onEvent: (cb: (msg: unknown) => void) => {
       playerListener = cb
       for (const m of playerQueue.splice(0)) cb(m)
       return () => {
         if (playerListener === cb) playerListener = null
       }
+    },
+    onWindowClosed: (cb: (kind: 'music' | 'video') => void) => {
+      const fn = (_e: unknown, kind: 'music' | 'video') => cb(kind)
+      ipcRenderer.on('player:window-closed', fn)
+      return () => ipcRenderer.removeListener('player:window-closed', fn)
     }
   },
   hash: (paths: string[], algo: string) => ipcRenderer.invoke('fs:hash', paths, algo),
@@ -273,12 +317,47 @@ contextBridge.exposeInMainWorld('api', {
     resume: (id: string) => ipcRenderer.invoke('job:resume', id),
     cancel: (id: string) => ipcRenderer.invoke('job:cancel', id),
     list: () => ipcRenderer.invoke('job:list'),
+    files: (id: string) => ipcRenderer.invoke('job:files', id),
     clear: () => ipcRenderer.invoke('job:clear'),
     onUpdate: (cb: (job: unknown) => void) => {
       const fn = (_e: unknown, job: unknown) => cb(job)
       ipcRenderer.on('job:update', fn)
       return () => ipcRenderer.removeListener('job:update', fn)
     }
+  },
+  pdf: {
+    /** the optional PDF editor: the file's bytes, never a URL */
+    read: (path: string) => ipcRenderer.invoke('pdf:read', path),
+    /** writes the annotated PDF back over the same file (one .mfm-backup is kept) */
+    save: (path: string, bytes: Uint8Array) => ipcRenderer.invoke('pdf:save', path, bytes)
+  },
+  /** the optional EPUB reader: the book's bytes, never a URL */
+  epub: {
+    read: (path: string) => ipcRenderer.invoke('epub:read', path)
+  },
+  /** the optional DOCX/PPTX/XLSX module: bytes in, the edited package back over the same file */
+  office: {
+    read: (path: string) => ipcRenderer.invoke('office:read', path),
+    save: (path: string, bytes: Uint8Array) => ipcRenderer.invoke('office:save', path, bytes),
+    /** the machine's font families, for the document font picker */
+    fontFamilies: () => ipcRenderer.invoke('office:fontFamilies'),
+    /** one installed face by family/weight/style; main picks the file */
+    fontFace: (family: string, weight: number, style: 'normal' | 'italic') =>
+      ipcRenderer.invoke('office:fontFace', { family, weight, style }),
+    zetaStatus: () => ipcRenderer.invoke('zeta:status'),
+    zetaInstall: () => ipcRenderer.invoke('zeta:install'),
+    onZetaStatus: (cb: (status: unknown) => void) => {
+      const fn = (_e: unknown, s: unknown): void => cb(s)
+      ipcRenderer.on('zeta:status', fn)
+      return () => ipcRenderer.removeListener('zeta:status', fn)
+    }
+  },
+  /**
+   * The built renderer's own font/wasm assets. The office engines fetch them, and Chromium refuses
+   * `fetch('file://…')`, so preload hands them over as bytes from the main process instead.
+   */
+  asset: {
+    read: (path: string) => ipcRenderer.invoke('asset:read', path)
   },
   app: {
     onOpenPath: (cb: (p: string) => void) => {
@@ -293,7 +372,8 @@ contextBridge.exposeInMainWorld('api', {
       return () => ipcRenderer.removeListener('app:edit', fn)
     },
     launchPath: () => ipcRenderer.invoke('app:launchPath'),
-    openViewer: (kind: 'gallery' | 'editor', file: string) =>
+    version: () => ipcRenderer.invoke('app:version'),
+    openViewer: (kind: 'gallery' | 'editor' | 'music' | 'video' | 'pdf' | 'office' | 'code' | 'epub', file: string) =>
       ipcRenderer.invoke('app:openViewer', { kind, path: file }),
     setWallpaper: (p: string, fillMode?: string) =>
       ipcRenderer.invoke('app:setWallpaper', p, fillMode),
@@ -304,6 +384,14 @@ contextBridge.exposeInMainWorld('api', {
     minimize: () => ipcRenderer.invoke('window:control', 'minimize'),
     maximize: () => ipcRenderer.invoke('window:control', 'maximize'),
     close: () => ipcRenderer.invoke('window:control', 'close'),
+    /** unsaved work: the main process asks instead of closing the window silently */
+    setCloseGuard: (on: boolean) => ipcRenderer.invoke('window:close-guard', on),
+    forceClose: () => ipcRenderer.invoke('window:force-close'),
+    onCloseRequest: (cb: () => void) => {
+      const fn = () => cb()
+      ipcRenderer.on('window:close-request', fn)
+      return () => ipcRenderer.removeListener('window:close-request', fn)
+    },
     isMaximized: () => ipcRenderer.invoke('window:isMax'),
     setFullscreen: (on: boolean) => ipcRenderer.invoke('window:fullscreen', on),
     getChrome: () => ipcRenderer.invoke('window:getChrome'),
@@ -338,5 +426,23 @@ contextBridge.exposeInMainWorld('api', {
       ipcRenderer.on('state:marks', fn)
       return () => ipcRenderer.removeListener('state:marks', fn)
     }
+  }
+})
+
+// The standalone music window only mirrors state and sends commands: playback stays in the main window.
+contextBridge.exposeInMainWorld('musicBridge', {
+  push: (state: unknown) => ipcRenderer.send('music:state', state),
+  send: (cmd: unknown) => ipcRenderer.send('music:cmd', cmd),
+  onState: (cb: (state: unknown) => void) => {
+    musicStateListener = cb
+    if (lastMusicState !== null) cb(lastMusicState)
+    return () => {
+      if (musicStateListener === cb) musicStateListener = null
+    }
+  },
+  onCmd: (cb: (cmd: unknown) => void) => {
+    const fn = (_e: unknown, cmd: unknown) => cb(cmd)
+    ipcRenderer.on('music:cmd', fn)
+    return () => ipcRenderer.removeListener('music:cmd', fn)
   }
 })

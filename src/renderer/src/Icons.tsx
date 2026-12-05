@@ -190,12 +190,35 @@ export const SearchIcon = () => (
     <path d="M15.5 15.5L20 20" />
   </S>
 )
+/** Zoom: the same magnifier plus or minus, so the pair reads as one control. */
+export const ZoomInIcon = ({ size = 15 }: { size?: number }) => (
+  <S size={size}>
+    <circle cx="11" cy="11" r="6" />
+    <path d="M15.5 15.5L20 20" />
+    <path d="M11 8.4v5.2M8.4 11h5.2" />
+  </S>
+)
+export const ZoomOutIcon = ({ size = 15 }: { size?: number }) => (
+  <S size={size}>
+    <circle cx="11" cy="11" r="6" />
+    <path d="M15.5 15.5L20 20" />
+    <path d="M8.4 11h5.2" />
+  </S>
+)
 /** A symbolic link: a thin chain, never a badge. */
 export const LinkIcon = ({ size = 15 }: { size?: number }) => (
   <S size={size}>
     <path d="M9.5 14.5l5-5" />
     <path d="M11 6.5l1-1a3.5 3.5 0 0 1 5 5l-1 1" />
     <path d="M13 17.5l-1 1a3.5 3.5 0 0 1-5-5l1-1" />
+  </S>
+)
+
+/** A desktop screen: the whole monitor, used by «shortcut on the desktop». */
+export const MonitorIcon = ({ size = 15 }: { size?: number }) => (
+  <S size={size}>
+    <rect x="2.5" y="4" width="19" height="12" rx="1.8" />
+    <path d="M9 20h6M12 16v4" />
   </S>
 )
 
@@ -276,6 +299,12 @@ export const TrashIcon = ({ size = 15 }: { size?: number }) => (
     <path d="M4 7h16M9.5 7V4.8h5V7M6.5 7l1 13h9l1-13" />
   </S>
 )
+export const SaveIcon = ({ size = 15 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z" />
+    <path d="M17 21v-8H7v8M7 3v5h8" />
+  </svg>
+)
 export const CopyIcon = ({ size = 15 }: { size?: number }) => (
   <S size={size}>
     <rect x="8.5" y="8.5" width="11" height="11" rx="2" />
@@ -307,8 +336,8 @@ export const RenameIcon = () => (
     <path d="M4 20h4L20 8l-4-4L4 16z" />
   </S>
 )
-export const GaugeIcon = () => (
-  <S>
+export const GaugeIcon = ({ size = 15 }: { size?: number }) => (
+  <S size={size}>
     <path d="M4 18a8 8 0 1 1 16 0" />
     <path d="M12 14l4.5-4" />
     <circle cx="12" cy="18" r="1.2" />
@@ -581,6 +610,17 @@ export const SettingsIcon = ({ size = 15 }: { size?: number }) => (
     <circle cx="15" cy="17" r="2" />
   </S>
 )
+/** The Windows Control Panel: a panel window carrying switches, so it does not read as «our settings». */
+export const ControlPanelIcon = ({ size = 15 }: { size?: number }) => (
+  <S size={size}>
+    <rect x="3" y="4.5" width="18" height="15" rx="2" />
+    <path d="M3 9h18" />
+    <path d="M6.5 12.5h4M6.5 16h6" />
+    <circle cx="15" cy="12.5" r="1.5" />
+    <circle cx="16.5" cy="16" r="1.5" />
+  </S>
+)
+
 export const MinusIcon = () => (
   <S size={13}>
     <path d="M5 12h14" />
@@ -597,8 +637,8 @@ export const RestoreIcon = () => (
     <path d="M8 8V6a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2" />
   </S>
 )
-export const ArchiveOpenIcon = () => (
-  <S>
+export const ArchiveOpenIcon = ({ size = 15 }: { size?: number }) => (
+  <S size={size}>
     <path d="M3 8a2 2 0 0 1 2-2h3.6a2 2 0 0 1 1.4.6L11.5 8H19a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
     <path d="M12 11v2M12 15v1" />
   </S>

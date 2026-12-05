@@ -1,3 +1,4 @@
+import type { ConflictPolicy } from '../../shared/conflict.ts'
 import type { PortalFilter } from '../../shared/portal-filters.ts'
 import type { ProfileDraft, RemoteProfile } from '../../shared/remote-profile.ts'
 import type {
@@ -184,9 +185,33 @@ export type AudioWriteRequest = {
 
 export type AudioWriteResult = { done: number; errors: string[]; warnings?: string[] }
 
+/** What the standalone music window mirrors: the main window owns the `<audio>`, this is its state. */
+export type MusicWindowState = {
+  items: string[]
+  index: number
+  playing: boolean
+  pos: number
+  dur: number
+  volume: number
+}
+
+/** Commands the music window sends back to the one player in the main window. */
+export type MusicCommand =
+  | { type: 'toggle' }
+  | { type: 'next' }
+  | { type: 'prev' }
+  | { type: 'play'; index: number }
+  | { type: 'seek'; pos: number }
+  | { type: 'volume'; volume: number }
+  | { type: 'remove'; index: number }
+
 export type Tags = {
   title?: string
   artist?: string
+  /** main's ID3 reader sends these too, the panel only shows some of them */
+  albumArtist?: string
+  genre?: string
+  composer?: string
   album?: string
   year?: string
   track?: string
@@ -226,6 +251,54 @@ export type Entry = {
   forceShow?: boolean
   /** inside a cloud binding; `root` draws the provider badge, a child only a state dot */
   cloud?: { provider: string; state: CloudEntryState; root: boolean }
+  /** inside an archive: the payload needs a password */
+  encrypted?: boolean
+  /** inside an archive: compressed size and raw ZIP method (0 store, 8 deflate, 93 zstd) */
+  csize?: number
+  method?: number
+}
+
+export type ArchiveFormat = 'zip' | 'tar' | 'tar.gz' | 'tar.zst'
+export type ArchiveEncryption = 'aes256' | 'aes192' | 'aes128' | 'zipcrypto'
+export type ArchiveProgress = {
+  opId?: string
+  phase: 'compress' | 'extract'
+  done: number
+  total: number
+  bytes: number
+  totalBytes: number
+  name?: string
+}
+export type ArchiveListing = {
+  entries: Entry[]
+  capped: boolean
+  format?: string
+  encrypted?: boolean
+  error?: string
+}
+export type ArchiveCreateInput = {
+  dir: string
+  name: string
+  sources: string[]
+  format?: ArchiveFormat
+  level?: number
+  method?: 'auto' | 'store' | 'deflate'
+  password?: string
+  encryption?: ArchiveEncryption
+  comment?: string
+  opId?: string
+}
+export type ArchiveExtractInput = {
+  archive: string
+  dest: string
+  names?: string[]
+  password?: string
+  conflict?: ConflictPolicy
+  subfolder?: boolean
+  /** let the archive's roots decide: one = unpack here, more = wrapper folder */
+  smart?: boolean
+  symlinks?: boolean
+  opId?: string
 }
 export type SearchHit = {
   path: string
@@ -324,12 +397,14 @@ export type WalkOpts = {
 }
 export type WalkResult = { entries: Entry[]; scanned: number; capped: boolean }
 
-export type JobKind = 'copy' | 'move'
+export type JobKind = 'copy' | 'move' | 'delete'
 export type JobState = 'queued' | 'running' | 'paused' | 'done' | 'cancelled' | 'error'
 export type Job = {
   id: string
   kind: JobKind
   label: string
+  /** destination folder of this transfer */
+  dest?: string
   state: JobState
   bytes: number
   done: number
@@ -337,8 +412,31 @@ export type Job = {
   filesDone: number
   speed: number
   skipped?: number
+  /** files that replaced an existing destination file */
+  overwrites?: number
+  /** what this job did when a destination name was taken */
+  conflict?: ConflictPolicy
+  /** a delete job's flavour: permanent, or to the OS trash */
+  permanent?: boolean
   current: string
   errors: string[]
+}
+
+/** One line of a job's per-file log. */
+export type JobFile = {
+  path: string
+  state: 'copied' | 'removed' | 'skipped' | 'failed'
+  size?: number
+  /** this copy replaced a file that was already there */
+  overwrote?: boolean
+  /** 'exists' | 'newer' for a filtered skip, or the error text of a failure */
+  note?: string
+}
+
+export type JobLog = {
+  copied: { entries: JobFile[]; total: number; dropped: number }
+  skipped: { entries: JobFile[]; total: number }
+  failed: { entries: JobFile[]; total: number }
 }
 
 export type StoredState = {
@@ -385,16 +483,43 @@ export type FolderMeta = {
     group?: 'none' | 'name' | 'type' | 'size' | 'date' | 'ext'
   } | null
 }
-export type PreviewKind = 'dir' | 'text' | 'image' | 'audio' | 'video' | 'pdf' | 'office' | 'binary'
+export type PreviewKind =
+  | 'dir'
+  | 'text'
+  | 'image'
+  | 'audio'
+  | 'video'
+  | 'pdf'
+  | 'office'
+  | 'archive'
+  | 'binary'
+/** The names inside an archive, as the preview panel shows them. */
+export type ArchivePreview = {
+  entries: { name: string; size: number; dir: boolean }[]
+  count: number
+  capped: boolean
+  format?: string
+  encrypted?: boolean
+  error?: string
+}
 export type Preview = {
   kind: PreviewKind
   size: number
   mtime: number
   text?: string
   capped?: boolean
+  /** set when `kind === 'archive'` */
+  archive?: ArchivePreview
 }
 export type PlayerChapter = { start: number; end: number; title: string }
-export type PlayerSubtitle = { label: string; lang: string; vtt: string }
+export type PlayerSubtitle = {
+  label: string
+  lang: string
+  /** ready WebVTT, or absent for an embedded stream that is fetched when selected */
+  vtt?: string
+  /** ffprobe stream index of an embedded track */
+  stream?: number
+}
 export type PlayerSource = {
   /** absolute file on disk; the renderer turns it into an mfm:// URL */
   path: string
@@ -425,7 +550,14 @@ export type PlayerEvent =
 export type PlayerCapabilities = {
   ffmpeg: boolean
   ffprobe: boolean
-  encoders: { h264: boolean; aac: boolean; vp9: boolean; opus: boolean }
+  encoders: {
+    h264: boolean
+    aac: boolean
+    vp9: boolean
+    opus: boolean
+    /** the hardware H.264 encoder FFmpeg proved it can use, absent when it has none */
+    hw?: { name: string; device?: string }
+  }
   version: string
 }
 export type HashResult = { path: string; hash: string | null }
@@ -495,12 +627,16 @@ export type Api = {
   remove(paths: string[], permanent: boolean): Promise<Result>
   walk(dir: string, opts: WalkOpts): Promise<WalkResult>
   dupes(dir: string): Promise<{ entries: Entry[]; capped: boolean }>
-  archive(p: string): Promise<{ entries: Entry[]; capped: boolean }>
+  archive(p: string): Promise<ArchiveListing>
+  /** inside an archive, «open» unpacks just this member and returns the real file to show */
+  archiveExtractOne(archive: string, name: string): Promise<{ path: string } | { error: string }>
   registerHotkey(accel: string): Promise<{ ok: boolean; accel: string }>
   /** Windows only: hand Win+E to the keyboard-hook helper (or retire it) */
   wineTakeover(on: boolean, autostart?: boolean): Promise<{ ok: boolean; active: boolean; app: string; error?: string }>
   /** 'win32' | 'linux' | 'darwin' — a few settings only exist on one platform */
   platform: string
+  /** Desktop environment on Linux (e.g. 'KDE', 'GNOME') */
+  desktop?: string
   runScript(
     command: string,
     path?: string,
@@ -510,8 +646,23 @@ export type Api = {
   openTerminal(dir: string, shell?: string): Promise<{ ok: true } | { error: string }>
   /** terminal programs this machine can start (Windows shells, installed emulators) */
   terminalOptions(): Promise<{ auto: string; options: { id: string; label: string; detail: string }[] }>
+  /** fonts the person imported; bundled families are renderer assets and need no IPC */
+  fonts: {
+    list(): Promise<{ id: string; family: string; size: number }[]>
+    /** raw font bytes, registered with `FontFace` in the renderer (never a URL) */
+    read(id: string): Promise<Uint8Array<ArrayBuffer> | null>
+    /** native picker; returns what was actually copied into the app folder */
+    import(): Promise<{ id: string; family: string; size: number }[]>
+    remove(id: string): Promise<boolean>
+  }
   reveal(path: string): Promise<{ ok: true } | { error: string }>
   isDefaultFileManager(): Promise<boolean>
+  /** Windows only: open the Control Panel in its own window (a shell namespace, not a folder) */
+  openControlPanel(): Promise<{ ok: true } | { error: string }>
+  /** KDE/macOS: the desktop's own settings app, for the header link */
+  openSystemSettings(): Promise<{ ok: true } | { error: string }>
+  /** whether this desktop actually has a settings app we can start */
+  hasSystemSettings(): Promise<boolean>
   setDefaultFileManager(): Promise<{ ok: boolean; error?: string }>
   /** Windows only: give the folder classes their old default verb back */
   clearDefaultFileManager(): Promise<{ ok: boolean }>
@@ -576,6 +727,7 @@ export type Api = {
   writeTags(path: string, fields: Record<string, string>): Promise<{ ok: true } | { error: string }>
   audioRead(paths: string[]): Promise<AudioRead>
   audioWrite(req: AudioWriteRequest): Promise<AudioWriteResult>
+  audioDurations(paths: string[]): Promise<Record<string, number>>
   saveImageAs(src: string, dataUrl: string, dest?: string): Promise<{ path: string } | { error: string }>
   convertImages(
     files: string[],
@@ -649,6 +801,7 @@ export type Api = {
       remoteLabel?: string
       name?: string
       compareBy?: CloudCompareBy
+      seed?: 'fast' | 'full'
       deleteExtra?: boolean
       intervalMs?: number
       direction?: CloudDirection
@@ -689,12 +842,16 @@ export type Api = {
   writeText(path: string, text: string): Promise<{ ok: true } | { error: string }>
   htmlToPdf(html: string, out: string, theme?: string): Promise<{ path: string } | { error: string }>
   createArchive(
-    dir: string,
-    name: string,
-    sources: string[],
-    level?: number
+    a: ArchiveCreateInput
   ): Promise<{ path: string; files: number; bytes: number } | { error: string }>
-  extract(archive: string, names: string[], dest: string): Promise<Result>
+  extract(a: ArchiveExtractInput): Promise<{ done: number; skipped: number; bytes: number; errors: string[] }>
+  verifyArchive(a: {
+    archive: string
+    password?: string
+    names?: string[]
+  }): Promise<{ ok: boolean; checked: number; errors: string[] }>
+  cancelArchive(opId: string): Promise<boolean>
+  onArchiveProgress(cb: (v: ArchiveProgress) => void): () => void
   getMeta(dir: string): Promise<FolderMeta | null>
   labelPalette(): Promise<{ id: string; name: string; color: string }[]>
   setLabel(dir: string, name: string, label: string | null): Promise<Record<string, string>>
@@ -720,11 +877,20 @@ export type Api = {
     target: string,
     linkPath: string
   ): Promise<{ ok: true; path: string } | { ok: false; error: string }>
+  /** .lnk on Windows, a symlink elsewhere; `where` picks the item's own folder or the desktop */
+  shortcut(
+    targets: string[],
+    where: 'here' | 'desktop'
+  ): Promise<{ done: number; created: string[]; errors: string[] }>
   renameMany(pairs: { from: string; to: string }[]): Promise<Result>
   open(p: string): Promise<{ ok: true } | { error: string }>
+  /** run an executable file as itself (the exec bit is the permission), whatever its type */
+  run(p: string): Promise<{ ok: true } | { error: string }>
   clipboard: {
     releaseFiles(): Promise<boolean>
     copyFiles(paths: string[], cut?: boolean): Promise<'files' | 'text'>
+    /** Files copied in another app (Explorer/Finder/Dolphin), empty when the clipboard holds none. */
+    readFiles(): Promise<{ paths: string[]; cut: boolean }>
     writeText(text: string): Promise<boolean>
     saveImage(dir: string, name: string, data: Uint8Array): Promise<{ path: string } | { error: string }>
   }
@@ -734,6 +900,10 @@ export type Api = {
     setDefault(p: string, id: string): Promise<{ ok: true } | { error: string }>
     default(p: string): Promise<{ id: string; name: string } | null>
     launch(id: string, p: string): Promise<{ ok: true } | { error: string }>
+    /** Windows: where a `.lnk` points, '' when it has no readable target */
+    shortcutTarget(p: string): Promise<string>
+    /** Windows: start an `.exe`/`.msi` elevated; a declined UAC prompt is an error */
+    runAdmin(p: string): Promise<{ ok: true } | { error: string }>
   }
   remote: {
     /** saved connections; secrets never cross this boundary */
@@ -757,8 +927,11 @@ export type Api = {
     open(path: string): Promise<PlayerOpen>
     cancel(id: string): Promise<boolean>
     saveFrame(path: string, at: number): Promise<{ path: string } | { error: string }>
+    /** cues of one embedded subtitle stream, extracted by FFmpeg when the track is picked */
+    subtitle(path: string, stream: number): Promise<{ vtt: string } | { error: string }>
     capabilities(): Promise<PlayerCapabilities>
     onEvent(cb: (e: PlayerEvent) => void): () => void
+    onWindowClosed(cb: (kind: 'music' | 'video') => void): () => void
   }
   hash(paths: string[], algo: string): Promise<HashResult[]>
   pathForFile(file: File): string
@@ -767,14 +940,69 @@ export type Api = {
       kind: JobKind,
       sources: string[],
       dest: string,
-      opts?: { skipExisting?: boolean; newerOnly?: boolean; limitBps?: number }
+      opts?: {
+        conflict?: ConflictPolicy
+        skipExisting?: boolean
+        newerOnly?: boolean
+        limitBps?: number
+      }
     ): Promise<Job>
     pause(id: string): Promise<void>
     resume(id: string): Promise<void>
     cancel(id: string): Promise<void>
     list(): Promise<Job[]>
+    files(id: string): Promise<JobLog | null>
     clear(): Promise<void>
     onUpdate(cb: (job: Job) => void): () => void
+  }
+  /** the optional EmbedPDF editor: bytes in, annotated PDF back over the same file */
+  pdf: {
+    read(path: string): Promise<{ bytes: Uint8Array } | { error: string }>
+    save(path: string, bytes: Uint8Array): Promise<{ ok: true } | { error: string }>
+  }
+  /** the optional EPUB reader: the book's bytes, never a URL */
+  epub: {
+    read(path: string): Promise<{ bytes: Uint8Array } | { error: string }>
+  }
+  /** the optional DOCX/PPTX/XLSX viewer/editor: package bytes in, the edited package back */
+  office: {
+    read(path: string): Promise<{ bytes: Uint8Array } | { error: string }>
+    save(path: string, bytes: Uint8Array): Promise<{ ok: true } | { error: string }>
+    /** the machine's own font families, for the document font picker */
+    fontFamilies(): Promise<string[]>
+    /** one installed face by family/weight/style; main selects and reads the file */
+    fontFace(
+      family: string,
+      weight: number,
+      style: 'normal' | 'italic'
+    ): Promise<{ bytes: Uint8Array; hash: string } | { error: string }>
+    zetaStatus(): Promise<{
+      installed: boolean
+      downloading: boolean
+      progress: number
+      total: number
+      error: string
+    }>
+    zetaInstall(): Promise<{
+      installed: boolean
+      downloading: boolean
+      progress: number
+      total: number
+      error: string
+    }>
+    onZetaStatus(
+      cb: (status: {
+        installed: boolean
+        downloading: boolean
+        progress: number
+        total: number
+        error: string
+      }) => void
+    ): () => void
+  }
+  /** the built renderer's own font/wasm assets, which the office engines fetch */
+  asset: {
+    read(path: string): Promise<{ bytes: Uint8Array } | { error: string }>
   }
   app: {
     onOpenPath(cb: (p: string) => void): () => void
@@ -782,8 +1010,13 @@ export type Api = {
     onEditCommand(cb: (id: string) => void): () => void
     /** the path the process was launched with (null when started normally) */
     launchPath(): Promise<string | null>
-    /** open the image viewer or the text editor in its own window */
-    openViewer(kind: 'gallery' | 'editor', path: string): Promise<{ ok: true } | { error: string }>
+    /** the app's own version, for the About sheet */
+    version(): Promise<string>
+    /** open the image viewer, text editor, music player, video, PDF or office window */
+    openViewer(
+      kind: 'gallery' | 'editor' | 'music' | 'video' | 'pdf' | 'office' | 'code' | 'epub',
+      path: string
+    ): Promise<{ ok: true } | { error: string }>
     /** KDE/Plasma only: make an image the desktop background, optionally with a `-f` fill mode */
     setWallpaper(path: string, fillMode?: string): Promise<{ ok: true } | { error: string }>
     /** Ctrl+Q / ⌘Q: quit for real, even when the window is set to hide in the tray */
@@ -794,6 +1027,10 @@ export type Api = {
     minimize(): Promise<void>
     maximize(): Promise<void>
     close(): Promise<void>
+    /** unsaved work: ask this window before closing it, then `forceClose` once the user agreed */
+    setCloseGuard(on: boolean): Promise<boolean>
+    forceClose(): Promise<boolean>
+    onCloseRequest(cb: () => void): () => void
     isMaximized(): Promise<boolean>
     setFullscreen(on: boolean): Promise<boolean>
     getChrome(): Promise<Chrome>
@@ -818,10 +1055,20 @@ export type Api = {
   }
 }
 
+/** The cross-window music bridge; the player itself never leaves the main window. */
+export type MusicBridge = {
+  push(state: MusicWindowState): void
+  onCmd(cb: (cmd: MusicCommand) => void): () => void
+  send(cmd: MusicCommand): void
+  onState(cb: (state: MusicWindowState) => void): () => void
+}
+
 declare global {
   interface Window {
     api: Api
+    musicBridge: MusicBridge
   }
 }
 
 export const api = window.api
+export const musicBridge = window.musicBridge

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { api, type PlayerChapter, type PlayerSubtitle } from './api'
-import { t } from './i18n.ts'
-import { fa } from './format'
+import { getLang, t } from './i18n.ts'
+import { clock, defaultSubtitleTrack, fa } from './format'
 import {
   CameraIcon,
   ExitFullscreenIcon,
@@ -27,20 +27,27 @@ type Props = {
   subtitles?: PlayerSubtitle[]
   onNote?(msg: string): void
   onExternal?(path: string): void
+  /** when given, the fullscreen button asks the host window to go real fullscreen instead of cinema */
+  onFullscreen?: () => void
+  fullscreen?: boolean
+  /** standalone windows hide their controls on their own instead of keeping them under the pointer */
+  autoHide?: boolean
+  /**
+   * Start on its own once the stream is ready. The player window is opened by an explicit
+   * double-click, so it behaves like the music window (which starts its playlist right away);
+   * the side preview never sets this, because selecting a file is not a request to play it.
+   */
+  autoPlay?: boolean
 }
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3]
 const clamp = (n: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, n))
 
-const clock = (seconds: number): string => {
-  const s = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0
-  const h = Math.floor(s / 3600)
-  const m = Math.floor((s % 3600) / 60)
-  const sec = s % 60
-  const mm = String(m).padStart(2, '0')
-  const ss = String(sec).padStart(2, '0')
-  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`
-}
+/** A stable empty list: a fresh `[]` default would re-run the subtitle effect on every render. */
+const NO_SUBTITLES: PlayerSubtitle[] = []
+
+/** An empty VTT, used until an embedded track's cues arrive, so track indices stay stable. */
+const EMPTY_VTT = URL.createObjectURL(new Blob(['WEBVTT\n\n'], { type: 'text/vtt' }))
 
 const typingTarget = (target: EventTarget | null): boolean => {
   if (!(target instanceof HTMLElement)) return false
@@ -60,9 +67,13 @@ export function VideoPlayer({
   poster,
   duration = 0,
   chapters = [],
-  subtitles = [],
+  subtitles = NO_SUBTITLES,
   onNote,
-  onExternal
+  onExternal,
+  onFullscreen,
+  fullscreen = false,
+  autoHide = false,
+  autoPlay = false
 }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const shellRef = useRef<HTMLDivElement>(null)
@@ -82,7 +93,13 @@ export function VideoPlayer({
   const [hovered, setHovered] = useState(false)
   const [compact, setCompact] = useState(false)
   const [cc, setCc] = useState(0)
-  const [tracks, setTracks] = useState<{ label: string; lang: string; url: string }[]>([])
+  const [ccMenu, setCcMenu] = useState(false)
+  /** one blob URL per entry of `subtitles`; the shared empty VTT until an embedded track loads */
+  const [urls, setUrls] = useState<string[]>([])
+  const madeUrls = useRef<Set<string>>(new Set())
+  const pending = useRef(0)
+  /** the `src` autoplay already ran for; a swapped file in the same window starts again */
+  const autoStarted = useRef('')
 
   useEffect(() => {
     const video = videoRef.current
@@ -93,26 +110,76 @@ export function VideoPlayer({
     video.loop = loop
   }, [volume, muted, rate, loop])
 
+  // `play()` starts the stream as soon as enough data arrives. A refusal (Chromium can still hold
+  // sound back from a window it did not see a gesture in) is not a playback error: the big play
+  // button stays and the first click starts it, so the rejection is deliberately swallowed.
   useEffect(() => {
-    const made = subtitles.map((s) => ({
-      label: s.label,
-      lang: s.lang,
-      url: URL.createObjectURL(new Blob([s.vtt], { type: 'text/vtt' }))
-    }))
-    setTracks(made)
-    setCc(0)
+    if (!autoPlay) return
+    const video = videoRef.current
+    if (!video || autoStarted.current === src) return
+    autoStarted.current = src
+    void video.play().catch(() => undefined)
+  }, [autoPlay, src])
+
+  // Closing the standalone video window must also stop the same file if the preview pane was
+  // playing it: that <video> is a separate element in this window and would keep going.
+  useEffect(() => {
+    return api.player.onWindowClosed((kind) => {
+      if (kind === 'video') videoRef.current?.pause()
+    })
+  }, [])
+
+  useEffect(() => {
+    const made = subtitles.map((s) => {
+      if (!s.vtt) return EMPTY_VTT
+      const url = URL.createObjectURL(new Blob([s.vtt], { type: 'text/vtt' }))
+      madeUrls.current.add(url)
+      return url
+    })
+    setUrls(made)
+    setCc(defaultSubtitleTrack(subtitles))
+    setCcMenu(false)
+    pending.current += 1
     return () => {
-      for (const track of made) URL.revokeObjectURL(track.url)
+      for (const url of madeUrls.current) URL.revokeObjectURL(url)
+      madeUrls.current.clear()
     }
   }, [subtitles])
 
+  // An embedded stream has no cues yet: read them the first time its track is picked.
   useEffect(() => {
+    // any selection supersedes a read that is still in flight
+    const ticket = ++pending.current
+    if (cc <= 0) return
+    const track = subtitles[cc - 1]
+    if (!track || track.vtt || track.stream === undefined) return
+    if (urls[cc - 1] && urls[cc - 1] !== EMPTY_VTT) return
+    void api.player.subtitle(sourcePath, track.stream).then((r) => {
+      if (ticket !== pending.current) return
+      if ('error' in r) {
+        onNote?.(t('زیرنویس خوانده نشد — {error}', { error: r.error }))
+        setCc(0)
+        return
+      }
+      const url = URL.createObjectURL(new Blob([r.vtt], { type: 'text/vtt' }))
+      madeUrls.current.add(url)
+      setUrls((prev) => {
+        const next = [...prev]
+        next[cc - 1] = url
+        return next
+      })
+    })
+  }, [cc, subtitles, urls, sourcePath, onNote])
+
+  const applyCcModes = (): void => {
     const video = videoRef.current
     if (!video) return
     for (let i = 0; i < video.textTracks.length; i++) {
       video.textTracks[i].mode = cc === i + 1 ? 'showing' : 'disabled'
     }
-  }, [cc, tracks])
+  }
+
+  useEffect(applyCcModes, [cc, urls, subtitles])
 
   useEffect(() => {
     const el = shellRef.current
@@ -139,7 +206,7 @@ export function VideoPlayer({
   const poke = (): void => {
     setControlsOn(true)
     if (hideTimer.current) clearTimeout(hideTimer.current)
-    if (playing && !hovered) {
+    if (playing && (autoHide || !hovered)) {
       hideTimer.current = setTimeout(() => setControlsOn(false), 2400)
     }
   }
@@ -184,9 +251,43 @@ export function VideoPlayer({
   }
 
   const cycleCc = (): void => {
-    if (!tracks.length) return
-    setCc((n) => (n + 1) % (tracks.length + 1))
+    if (!subtitles.length) return
+    setCc((n) => (n + 1) % (subtitles.length + 1))
   }
+
+  const pickCc = (n: number): void => {
+    setCc(n)
+    setCcMenu(false)
+  }
+
+  const langName = (code: string): string => {
+    if (!code || code === 'und') return ''
+    try {
+      return new Intl.DisplayNames([getLang() === 'fa' ? 'fa' : 'en'], { type: 'language' }).of(code) ?? ''
+    } catch {
+      return ''
+    }
+  }
+
+  /** The stream title if the file has one, otherwise the language's own name, otherwise CC. */
+  const trackName = (track: PlayerSubtitle): string => {
+    const lang = langName(track.lang)
+    if (!track.label || track.label === 'CC' || track.label.toUpperCase() === track.lang.toUpperCase()) {
+      return lang || track.label || t('زیرنویس')
+    }
+    return track.label
+  }
+
+  useEffect(() => {
+    if (!ccMenu) return
+    const onDown = (ev: PointerEvent): void => {
+      const target = ev.target
+      if (target instanceof Element && target.closest('.vp-ccwrap')) return
+      setCcMenu(false)
+    }
+    document.addEventListener('pointerdown', onDown)
+    return () => document.removeEventListener('pointerdown', onDown)
+  }, [ccMenu])
 
   const saveFrame = (): void => {
     const video = videoRef.current
@@ -236,7 +337,9 @@ export function VideoPlayer({
         return true
       case 'f':
       case 'F':
-        setCinema((c) => !c)
+        // in a standalone window the host owns fullscreen, so the player must not eat F for cinema
+        if (onFullscreen) onFullscreen()
+        else setCinema((c) => !c)
         return true
       case 'l':
       case 'L':
@@ -294,6 +397,7 @@ export function VideoPlayer({
       ref={shellRef}
       className={
         'vp' +
+        (autoHide ? ' autohide' : '') +
         (cinema ? ' cinema' : '') +
         (compact ? ' compact' : '') +
         (playing ? ' playing' : '') +
@@ -308,6 +412,7 @@ export function VideoPlayer({
         }
       }}
       onPointerMove={poke}
+      onClick={poke}
       onMouseEnter={() => {
         setHovered(true)
         setControlsOn(true)
@@ -378,8 +483,15 @@ export function VideoPlayer({
           onNote?.(message)
         }}
       >
-        {tracks.map((track) => (
-          <track key={track.url} kind="subtitles" src={track.url} srcLang={track.lang || 'und'} label={track.label} />
+        {subtitles.map((track, i) => (
+          <track
+            key={`${String(i)}:${track.stream ?? 'file'}`}
+            kind="subtitles"
+            src={urls[i] ?? EMPTY_VTT}
+            srcLang={track.lang || 'und'}
+            label={track.label || `CC ${String(i + 1)}`}
+            onLoad={applyCcModes}
+          />
         ))}
       </video>
 
@@ -445,14 +557,54 @@ export function VideoPlayer({
             {fa(clock(current))} / {fa(clock(total))}
           </span>
           <span className="spacer" />
-          {tracks.length > 0 && (
-            <button
-              className={'vp-btn' + (cc ? ' on' : '')}
-              title={t('زیرنویس')}
-              onClick={cycleCc}
-            >
-              CC
-            </button>
+          {subtitles.length > 0 && (
+            <div className="vp-ccwrap">
+              <button
+                className={'vp-btn' + (cc ? ' on' : '')}
+                title={t('زیرنویس')}
+                aria-haspopup="menu"
+                aria-expanded={ccMenu}
+                onClick={() => {
+                  setCcMenu((v) => !v)
+                  // keep the bar (and the menu inside it) up while the list is open
+                  setControlsOn(true)
+                  if (hideTimer.current) clearTimeout(hideTimer.current)
+                }}
+              >
+                CC
+              </button>
+              {ccMenu && (
+                <div className="vp-ccmenu" role="menu">
+                  <button
+                    className={'vp-ccitem' + (cc === 0 ? ' on' : '')}
+                    role="menuitemradio"
+                    aria-checked={cc === 0}
+                    onClick={() => pickCc(0)}
+                  >
+                    <span>{t('خاموش')}</span>
+                  </button>
+                  {subtitles.map((track, i) => (
+                    <button
+                      key={`${String(i)}:${track.stream ?? 'file'}`}
+                      className={'vp-ccitem' + (cc === i + 1 ? ' on' : '')}
+                      role="menuitemradio"
+                      aria-checked={cc === i + 1}
+                      title={track.label}
+                      onClick={() => pickCc(i + 1)}
+                    >
+                      <span className="vp-ccname" dir="auto">
+                        {trackName(track)}
+                      </span>
+                      {track.lang && track.lang !== 'und' && (
+                        <span className="vp-cclang" dir="ltr">
+                          {track.lang.toUpperCase()}
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           )}
           <select
             className="vp-speed"
@@ -496,10 +648,18 @@ export function VideoPlayer({
           </div>
           <button
             className="vp-btn"
-            title={cinema ? t('خروج از حالت سینما (Esc)') : t('حالت سینما (F)')}
-            onClick={() => setCinema((c) => !c)}
+            title={
+              onFullscreen
+                ? fullscreen
+                  ? t('خروج از تمام‌صفحه (Esc)')
+                  : t('تمام‌صفحه (F)')
+                : cinema
+                  ? t('خروج از حالت سینما (Esc)')
+                  : t('حالت سینما (F)')
+            }
+            onClick={onFullscreen ?? (() => setCinema((c) => !c))}
           >
-            {cinema ? <ExitFullscreenIcon /> : <FullscreenIcon />}
+            {(onFullscreen ? fullscreen : cinema) ? <ExitFullscreenIcon /> : <FullscreenIcon />}
           </button>
         </div>
       </div>

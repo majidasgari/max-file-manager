@@ -93,6 +93,21 @@ export function fmtDate(ms: number, format: DateFormat = 'iso', seconds = false)
   return fa(`${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${time}`)
 }
 
+/** mm:ss, or h:mm:ss past an hour; non-finite/negative reads as 00:00 */
+export const clock = (seconds: number): string => {
+  const s = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0
+  const h = Math.floor(s / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  const sec = s % 60
+  const mm = String(m).padStart(2, '0')
+  const ss = String(sec).padStart(2, '0')
+  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`
+}
+
+/** a seek target clamped into 0..dur; 0 when the duration is unknown yet */
+export const seekTarget = (sec: number, dur: number): number =>
+  Number.isFinite(dur) && dur > 0 ? Math.min(dur, Math.max(0, sec)) : 0
+
 export type PermLevel = 'rw' | 'r' | 'none'
 
 const PERM_SHIFT = [6, 3, 0]
@@ -326,11 +341,113 @@ export const kindLabel = (k: Kind): string => t(LABEL[k])
 export const isImage = (ext: string): boolean => KIND[ext] === 'image'
 export const isVideo = (ext: string): boolean => KIND[ext] === 'video'
 
+/** Which embedded office editor opens a file. */
+export type OfficeKind = 'docx' | 'pptx' | 'xlsx' | 'odf' | 'csv'
+const OFFICE: Record<string, OfficeKind> = {
+  docx: 'docx',
+  pptx: 'pptx',
+  xlsx: 'xlsx',
+  odt: 'odf',
+  ods: 'odf',
+  odp: 'odf',
+  csv: 'csv',
+  tsv: 'csv'
+}
+export const officeKindOf = (ext: string): OfficeKind | null => OFFICE[(ext || '').toLowerCase()] ?? null
+
+/** Returns the office editor kind only if the corresponding preference toggle is enabled. */
+export function enabledOfficeKind(
+  ext: string,
+  opts: { office?: boolean; odf?: boolean; csv?: boolean }
+): OfficeKind | null {
+  const kind = officeKindOf(ext)
+  if (!kind) return null
+  if (kind === 'odf') return opts.odf ? kind : null
+  if (kind === 'csv') return opts.csv ? kind : null
+  return opts.office ? kind : null
+}
+
+/**
+ * Programming files the optional Monaco window edits, keyed by extension to a Monaco language id.
+ * The set is explicit on purpose: `monaco` also tokenizes markdown and plain text, and those stay
+ * in the built-in text editor.
+ */
+const CODE_LANG: Record<string, string> = {
+  js: 'javascript', mjs: 'javascript', cjs: 'javascript', jsx: 'javascript', es6: 'javascript',
+  ts: 'typescript', tsx: 'typescript', mts: 'typescript', cts: 'typescript',
+  py: 'python', pyw: 'python', pyi: 'python', rpy: 'python',
+  rb: 'ruby', gemspec: 'ruby', rake: 'ruby',
+  php: 'php', php4: 'php', php5: 'php', phtml: 'php',
+  java: 'java', kt: 'kotlin', kts: 'kotlin', scala: 'scala', sc: 'scala', sbt: 'scala',
+  c: 'c', h: 'c', cpp: 'cpp', cc: 'cpp', cxx: 'cpp', hpp: 'cpp', hh: 'cpp', hxx: 'cpp',
+  ipp: 'cpp', ino: 'cpp',
+  cs: 'csharp', csx: 'csharp', cake: 'csharp',
+  go: 'go', rs: 'rust', rlib: 'rust', swift: 'swift', dart: 'dart',
+  sh: 'shell', bash: 'shell', zsh: 'shell', ksh: 'shell', fish: 'shell',
+  ps1: 'powershell', psm1: 'powershell', psd1: 'powershell',
+  bat: 'bat', cmd: 'bat',
+  lua: 'lua', pl: 'perl', pm: 'perl', r: 'r',
+  sql: 'sql', graphql: 'graphql', gql: 'graphql',
+  proto: 'proto', tf: 'hcl', tfvars: 'hcl', hcl: 'hcl',
+  json: 'json', jsonc: 'json', json5: 'json', jsonl: 'json',
+  yaml: 'yaml', yml: 'yaml',
+  // Monaco has no TOML tokenizer; the ini one highlights the same `key = value` shape
+  toml: 'ini', ini: 'ini', cfg: 'ini', conf: 'ini', properties: 'ini', env: 'ini',
+  editorconfig: 'ini',
+  xml: 'xml', xsd: 'xml', xsl: 'xml', xslt: 'xml', plist: 'xml', csproj: 'xml', xaml: 'xml',
+  props: 'xml', targets: 'xml',
+  html: 'html', htm: 'html', xhtml: 'html', vue: 'html', svelte: 'html', astro: 'html',
+  css: 'css', scss: 'scss', sass: 'scss', less: 'less',
+  ex: 'elixir', exs: 'elixir',
+  clj: 'clojure', cljs: 'clojure', cljc: 'clojure', edn: 'clojure',
+  fs: 'fsharp', fsi: 'fsharp', fsx: 'fsharp',
+  jl: 'julia', vb: 'vb', vbs: 'vb', pas: 'pascal', pp: 'pascal',
+  sol: 'sol', coffee: 'coffeescript', scm: 'scheme', ss: 'scheme', rkt: 'scheme',
+  tcl: 'tcl', m: 'objective-c', mm: 'objective-c',
+  asm: 'mips', s: 'mips',
+  hbs: 'handlebars', jade: 'pug', pug: 'pug', twig: 'twig',
+  sv: 'systemverilog', svh: 'systemverilog'
+}
+
+/** Extension-less files Monaco does know by name. */
+const CODE_NAME: Record<string, string> = {
+  dockerfile: 'dockerfile',
+  containerfile: 'dockerfile'
+}
+
+/** Monaco language id for a file name or path, or `null` when it is not a code file. */
+export function codeLanguageOf(nameOrPath: string): string | null {
+  const name = baseName(nameOrPath).toLowerCase()
+  if (CODE_NAME[name]) return CODE_NAME[name]
+  const i = name.lastIndexOf('.')
+  return i > 0 ? CODE_LANG[name.slice(i + 1)] ?? null : null
+}
+
+/** Whether a double click may hand this file to the optional Monaco window. */
+export const opensInCode = (e: Pick<Entry, 'dir' | 'name'>): boolean =>
+  !e.dir && codeLanguageOf(e.name) !== null
+
+/** EPUB books belong to the optional foliate reader, never to a text/office editor. */
+export const isEpubName = (name: string): boolean => /\.epub$/i.test(name)
+
+/** The extension of a path (no dot, lowercase); `''` when there is none. */
+export const extOfPath = (p: string): string => {
+  const name = baseName(p)
+  const i = name.lastIndexOf('.')
+  return i > 0 ? name.slice(i + 1).toLowerCase() : ''
+}
+
 /** Files the built-in editor is the right default app for; no extension counts as text. */
 const EDITOR_EXT = new Set(['txt', 'text', 'log', 'md', 'markdown', 'mdx', 'rst'])
 
 export const opensInEditor = (e: Pick<Entry, 'dir' | 'ext'>): boolean =>
   !e.dir && (e.ext === '' || EDITOR_EXT.has(e.ext.toLowerCase()))
+
+/** Markdown, the one text type whose double-click edits even when the preference is «Run». */
+const MARKDOWN_EXT = new Set(['md', 'markdown', 'mdx'])
+
+export const isMarkdownDoc = (e: Pick<Entry, 'dir' | 'ext'>): boolean =>
+  !e.dir && MARKDOWN_EXT.has(e.ext.toLowerCase())
 
 /** One keystroke of list/grid navigation. */
 export type NavMove = 'up' | 'down' | 'left' | 'right' | 'pageUp' | 'pageDown' | 'first' | 'last'
@@ -357,33 +474,172 @@ export function navIndex(cur: number, move: NavMove, count: number, cols = 1, pa
   return Math.max(0, Math.min(count - 1, target[move]))
 }
 
-/** Formats the archive reader understands (zip + tar family). */
-export const isArchiveName = (name: string): boolean =>
-  /\.(zip|tar|tgz|tar\.gz|tar\.bz2|tbz2)$/i.test(name)
+/**
+ * Which cell step a horizontal arrow means.
+ *
+ * A grid lays its first cell out on the right in an RTL pane, so the same physical key walks the
+ * list the other way; `navIndex` always counts in layout order.
+ */
+export const sidewaysMove = (key: 'ArrowLeft' | 'ArrowRight', rtl: boolean): NavMove =>
+  key === (rtl ? 'ArrowLeft' : 'ArrowRight') ? 'right' : 'left'
 
-export type OpenAction = 'navigate' | 'external' | 'archive' | 'preview' | 'gallery' | 'editor'
+/** Formats the archive reader understands (zip + tar family). */
+const ARCHIVE_EXT_RE = /\.(zip|cbz|tar|tgz|tar\.gz|tar\.bz2|tbz2|tbz|tar\.xz|txz|tar\.zst|tzst)$/i
+
+export const isArchiveName = (name: string): boolean => ARCHIVE_EXT_RE.test(name)
+
+/** What «extract into a folder named after the archive» shows: the name minus its format suffix. */
+export const archiveStemName = (name: string): string => {
+  const stem = name.replace(ARCHIVE_EXT_RE, '')
+  return stem && stem !== '.' && stem !== '..' ? stem : 'archive'
+}
+
+export const isZipName = (name: string): boolean => /\.(zip|cbz)$/i.test(name)
+
+/** `archive!inner/dir` pseudo-paths: the archive file, then the entry path inside it. */
+const archivePrefix = (archive: string): string => archive + '!'
+
+/**
+ * The entries to show for an archive folder.
+ *
+ * An archive listing is one flat list of every member, so a folder only exists by showing up in
+ * the paths of its children. This narrows that list to the direct children of `inner` (`''` is
+ * the root) and synthesises a folder row for every level that has no directory entry of its own —
+ * most ZIP writers store files only. Explicit directory entries win, and a folder's date is the
+ * newest date under it, so the date column says something.
+ */
+export function archiveChildren(entries: Entry[], archive: string, inner: string): Entry[] {
+  const prefix = archivePrefix(archive)
+  const base = inner.replace(/^\/+|\/+$/g, '')
+  const scope = base ? `${base}/` : ''
+  const explicit: Entry[] = []
+  /** folder path inside the archive → newest mtime under it */
+  const dirs = new Map<string, number>()
+  for (const e of entries) {
+    if (!e.path.startsWith(prefix)) continue
+    const rel = e.path.slice(prefix.length)
+    if (scope && !rel.startsWith(scope)) continue
+    const rest = rel.slice(scope.length)
+    if (!rest) continue
+    const cut = rest.indexOf('/')
+    if (cut < 0) {
+      // the member list names an entry by its whole path inside the archive; a row shows the name
+      explicit.push(e.name === rest ? e : { ...e, name: rest })
+      continue
+    }
+    const path = `${prefix}${scope}${rest.slice(0, cut)}`
+    dirs.set(path, Math.max(dirs.get(path) ?? 0, e.mtime || 0))
+  }
+  const seen = new Set(explicit.map((e) => e.path))
+  const out = [...explicit]
+  for (const [path, mtime] of dirs) {
+    if (seen.has(path)) continue
+    const name = path.slice(prefix.length + scope.length)
+    out.push({ name, path, dir: true, size: 0, mtime, ext: '' })
+  }
+  return out
+}
+
+/**
+ * What a pane actually lists: a virtual listing replaces the folder, and an archive view is
+ * narrowed to the folder that is open inside it. App and Pane both go through this, so the
+ * keyboard cursor, the grouping and the rows can never disagree.
+ */
+export function paneEntries(pane: {
+  virtual: { kind: string } | null
+  results: Entry[] | null
+  listing: { entries: Entry[] } | null
+  archive?: string | null
+  archiveDir?: string
+}): Entry[] {
+  const source = pane.virtual && pane.results ? pane.results : (pane.listing?.entries ?? [])
+  if (pane.virtual?.kind !== 'archive' || !pane.archive) return source
+  return archiveChildren(source, pane.archive, pane.archiveDir ?? '')
+}
+
+/**
+ * Double-click browsing is limited for ZIP only: a huge ZIP is still a normal file, and the
+ * explicit «Browse archive» menu item bypasses this check. `0` means no limit.
+ */
+export function archiveBrowseAllowed(name: string, size: number, maxMB: number): boolean {
+  if (!isZipName(name)) return true
+  if (!(maxMB > 0)) return true
+  if (!Number.isFinite(size) || size <= 0) return true
+  return size <= maxMB * 1024 * 1024
+}
+
+export type OpenAction =
+  | 'navigate'
+  | 'external'
+  | 'archive'
+  | 'preview'
+  | 'gallery'
+  /** the document belongs in its own window, not in the pane or a side panel */
+  | 'editorWindow'
+  | 'playlist'
 
 /**
  * What a double-click on an entry should do.
  *
- * Kept pure so the preference can be tested. «Run» is the user's explicit request for the system
- * app, so it wins over the per-type defaults (HTML preview, built-in editor); Preview and Gallery
- * keep their specialised behaviour for everything that is not an image or a document.
+ * Kept pure so the preference can be tested. A text document belongs to the built-in editor in every
+ * mode — the pane or its own window is `App`'s decision («open in this window») — and Markdown
+ * overrides «Run» as well, because editing it is what its double-click is for. «Run» still wins for
+ * every other text type and for the HTML preview; Preview and Gallery keep their specialised
+ * behaviour for everything that is not an image or a document.
  */
 export function openAction(
-  e: Pick<Entry, 'dir' | 'name' | 'ext' | 'path'>,
+  e: Pick<Entry, 'dir' | 'name' | 'ext' | 'path' | 'size'>,
   mode: 'open' | 'gallery' | 'preview',
-  opts: { hasDefaultApp?: boolean; virtual?: boolean } = {}
+  opts: {
+    hasDefaultApp?: boolean
+    virtual?: boolean
+    playlist?: boolean
+    /** the archive engine is on; false turns a ZIP/TAR into an ordinary file */
+    archive?: boolean
+    /** automatic browsing cap for ZIP/CBZ, in megabytes (`0` = unlimited) */
+    archiveZipMaxMB?: number
+  } = {}
 ): OpenAction {
   if (e.dir) return 'navigate'
+  // ahead of the default app: with the music module on, a playlist belongs to the player, not to
+  // whatever the desktop would launch
+  if (opts.playlist && !opts.virtual && isPlaylistName(e.name)) return 'playlist'
   if (opts.hasDefaultApp) return 'external'
-  if (isArchiveName(e.name)) return 'archive'
+  // An archive the reader can take is entered in every mode. «Gallery» used to stop at a preview
+  // of the names even for a 17 MB ZIP: a preview is what a too-big archive falls back to, not
+  // what every archive gets.
+  if (opts.archive !== false && isArchiveName(e.name)) {
+    if (archiveBrowseAllowed(e.name, e.size, opts.archiveZipMaxMB ?? 0)) return 'archive'
+    // over the limit: Gallery keeps it in the preview panel, «Open» hands it to the desktop app
+    if (mode === 'gallery' && !opts.virtual) return 'preview'
+  }
+  // a text document is the editor's job in every mode; «Run» hands everything else to the desktop
+  // app, except Markdown, whose double-click is expected to edit
+  if (!opts.virtual && opensInEditor(e) && (mode !== 'open' || isMarkdownDoc(e))) return 'editorWindow'
+
   if (mode === 'open') return 'external'
   if (mode === 'preview') return 'preview'
   if (isHtmlPath(e.path) && !opts.virtual) return 'preview'
   if (isImage(e.ext) && mode === 'gallery') return 'gallery'
-  if (opensInEditor(e) && !opts.virtual) return 'editor'
   return 'external'
+}
+
+/**
+ * Tracks of an `.m3u`/`.m3u8` playlist: comments and blanks skipped, relative entries resolved
+ * from `dir`, network URLs dropped (the player serves local files only). Order kept, duplicates
+ * dropped because the same track twice is never what was meant.
+ */
+export function parsePlaylist(text: string, dir: string): string[] {
+  const out: string[] = []
+  for (const raw of String(text ?? '').split(/\r?\n/)) {
+    const line = raw.trim()
+    if (!line || line.startsWith('#')) continue
+    const local = isAbsolutePath(line) || !/^[a-z][a-z0-9+.-]*:/i.test(line)
+    if (!local) continue
+    const full = normalizePath(isAbsolutePath(line) ? line : joinPath(dir, line))
+    if (full && !out.includes(full)) out.push(full)
+  }
+  return out
 }
 
 /** POSIX, Windows or remote: parent folder of a path. */
@@ -425,7 +681,8 @@ export function joinPath(dir: string, name: string): string {
 /**
  * The folder «terminal here» must start in. A clicked folder wins; a file always means its own
  * folder (flat and search results can point outside the tab), and inside an archive listing the
- * archive's own folder is the only real directory.
+ * archive's own folder is the only real directory. No target at all is a right-click on the empty
+ * area of the listing, which means the tab's folder itself — not its parent.
  */
 export function terminalDir(
   path: string | null,
@@ -435,7 +692,7 @@ export function terminalDir(
 ): string {
   if (path && isDir) return path
   if (archive) return dirOf(archive)
-  return dirOf(path ?? tabPath)
+  return path ? dirOf(path) : tabPath
 }
 
 
@@ -672,6 +929,35 @@ export function cleanMarkNames(raw: unknown): Record<string, string> {
   return out
 }
 
+/** Every extension the preview panel plays as audio (main's `preview.ts` AUDIO set). */
+export const isAudioFile = (p: string): boolean => /\.(mp3|flac|wav|ogg|m4a|opus)$/i.test(p)
+
+/** Both playlist extensions are the same text format; one parser serves both. */
+export const isPlaylistName = (p: string): boolean => /\.m3u8?$/i.test(p)
+
+/** Collapses `.` and `..` in a local path; a UNC share is returned untouched. */
+export function normalizePath(p: string): string {
+  const s = String(p ?? '')
+  if (s.startsWith('\\\\')) return s
+  const win = /^[A-Za-z]:/.test(s)
+  const sep = s.includes('\\') && !s.includes('/') ? '\\' : '/'
+  const abs = win || s.startsWith(sep)
+  const drive = win ? s.slice(0, 2) : ''
+  const parts = s.slice(drive.length).split(/[\\/]+/)
+  const out: string[] = []
+  for (const seg of parts) {
+    if (!seg || seg === '.') continue
+    if (seg === '..') {
+      if (out.length) out.pop()
+      continue
+    }
+    out.push(seg)
+  }
+  const body = out.join(sep)
+  if (drive) return drive + sep + body
+  return abs ? sep + body : body
+}
+
 /**
  * The direct child of `parent` that lies on the way to `from`, or null when `from` is not below
  * `parent`. Going up with Backspace selects that folder on the parent listing, so the keyboard
@@ -692,13 +978,17 @@ export function childPathIn(parent: string, from: string): string | null {
 /**
  * Right-click target for the audio tag editor: a row that is part of the selection means the whole
  * selection (Explorer's rule), a row outside it means only that row.
+ * `match` widens it to every playable audio file; the default stays mp3 because only mp3 is writable.
  */
-export function audioTargets(path: string | null, sel: string[]): string[] {
-  const isMp3 = (p: string) => /\.mp3$/i.test(p)
-  const selected = [...new Set((sel ?? []).filter((p): p is string => typeof p === 'string' && isMp3(p)))]
-  if (path && isMp3(path) && !selected.includes(path)) return [path]
+export function audioTargets(
+  path: string | null,
+  sel: string[],
+  match: (p: string) => boolean = (p) => /\.mp3$/i.test(p)
+): string[] {
+  const selected = [...new Set((sel ?? []).filter((p): p is string => typeof p === 'string' && match(p)))]
+  if (path && match(path) && !selected.includes(path)) return [path]
   if (selected.length) return selected
-  return path && isMp3(path) ? [path] : []
+  return path && match(path) ? [path] : []
 }
 
 /**
@@ -708,4 +998,14 @@ export function audioTargets(path: string | null, sel: string[]): string[] {
 export function errText(e: unknown): string {
   const raw = e instanceof Error ? e.message : String(e)
   return raw.replace(/^Error invoking remote method '[^']+':\s*(?:[A-Za-z]*Error:\s*)?/, '')
+}
+
+/** `1..n` is the track to show straight away, `0` means subtitles start off. */
+export function defaultSubtitleTrack(tracks: { label: string; lang: string }[]): number {
+  const persian = tracks.findIndex(
+    (t) => /^(fa|fas|per|pes)([-_]|$)/i.test(t.lang) || /persian|فارسی/i.test(t.label)
+  )
+  if (persian >= 0) return persian + 1
+  // a lone track (usually a subtitle file shipped with the video) needs no decision from the user
+  return tracks.length === 1 ? 1 : 0
 }

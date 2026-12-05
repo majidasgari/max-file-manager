@@ -262,6 +262,18 @@ export const spawnDetached = (cmd: string, args: string[]): Promise<boolean> =>
 /** Windows has no exec bit: the extension is the bit. Only the two shapes «Run» covers. */
 export const winRunnableExt = (file: string): boolean => /\.(exe|msi)$/i.test(file)
 
+/**
+ * A Windows exe whose manifest asks for elevation (most installers) cannot be created at all by a
+ * non-elevated process: `CreateProcess` answers ERROR_ELEVATION_REQUIRED, which Node reports as
+ * EACCES, and no UAC prompt is ever shown. The shell is the only thing that raises one, so a
+ * refused start is handed over to it — the same road a double click in Explorer takes.
+ */
+export const needsShellHandOff = (
+  file: string,
+  code: string | undefined,
+  platform = process.platform
+): boolean => platform === 'win32' && /\.exe$/i.test(file) && (code === 'EACCES' || code === 'EPERM')
+
 /** A `.msi` is not an executable; the Windows installer owns it. */
 export function runCommand(file: string): { bin: string; args: string[] } {
   return /\.msi$/i.test(file) ? { bin: 'msiexec.exe', args: ['/i', file] } : { bin: file, args: [] }
@@ -292,13 +304,45 @@ export async function isRunnableFile(file: string): Promise<boolean> {
   }
 }
 
+/** The shell opening a file: the only way a UAC prompt can appear. `ok` is the script's own echo. */
+const WIN_SHELL_OPEN_SCRIPT = String.raw`
+$ErrorActionPreference = 'Stop'
+Start-Process -FilePath $env:MFM_RUN_PATH -WorkingDirectory (Split-Path -Parent $env:MFM_RUN_PATH)
+'ok'
+`
+
+const runThroughShell = (file: string): Promise<{ ok: true } | { error: string }> =>
+  new Promise((resolve) => {
+    try {
+      execFile(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', WIN_SHELL_OPEN_SCRIPT],
+        { timeout: 120_000, windowsHide: true, env: { ...process.env, MFM_RUN_PATH: file } },
+        (err, out) => {
+          if (err) resolve({ error: err.message })
+          else if (String(out).trim() === 'ok') resolve({ ok: true })
+          else resolve({ error: 'shell_open_failed' })
+        }
+      )
+    } catch (e) {
+      resolve({ error: e instanceof Error ? e.message : String(e) })
+    }
+  })
+
 /** Start the file itself, detached and without a console: the same hand-off «Run» means. */
 export const runFile = (file: string): Promise<{ ok: true } | { error: string }> =>
   new Promise((resolve) => {
     try {
       const { bin, args } = runCommand(file)
       const child = spawn(bin, args, { cwd: path.dirname(file), detached: true, stdio: 'ignore' })
-      child.once('error', (e: Error) => resolve({ error: e.message }))
+      child.once('error', (e: NodeJS.ErrnoException) => {
+        // an exe that wants administrator: Windows refused the create call, so ask the shell instead
+        if (needsShellHandOff(file, e.code)) {
+          void runThroughShell(file).then(resolve)
+          return
+        }
+        resolve({ error: e.message })
+      })
       child.once('spawn', () => {
         child.unref()
         resolve({ ok: true })
@@ -307,6 +351,49 @@ export const runFile = (file: string): Promise<{ ok: true } | { error: string }>
       resolve({ error: e instanceof Error ? e.message : String(e) })
     }
   })
+
+/** A Windows shortcut: the folder worth opening is its target's, not the `.lnk`'s own. */
+export const isShortcutFile = (file: string): boolean => /\.lnk$/i.test(file)
+
+const WIN_LNK_SCRIPT = String.raw`
+$ErrorActionPreference = 'Stop'
+$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:MFM_LNK)
+[pscustomobject]@{ target = [string]$s.TargetPath } | ConvertTo-Json -Compress
+`
+
+/** Where a `.lnk` points, '' when Windows cannot read it (a Store-app alias has no target path). */
+export async function shortcutTarget(file: string): Promise<string> {
+  if (process.platform !== 'win32' || !isShortcutFile(file) || !path.isAbsolute(file)) return ''
+  const raw = await runPowerShell(WIN_LNK_SCRIPT, { MFM_LNK: file })
+  try {
+    const parsed = JSON.parse(raw.trim() || '{}') as { target?: unknown }
+    return typeof parsed.target === 'string' ? parsed.target.trim() : ''
+  } catch {
+    return ''
+  }
+}
+
+const WIN_RUN_ADMIN_SCRIPT = String.raw`
+$ErrorActionPreference = 'Stop'
+$target = $env:MFM_RUN_PATH
+if ([IO.Path]::GetExtension($target) -ieq '.msi') {
+  Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/i', ('"' + $target + '"')) -Verb RunAs
+} else {
+  Start-Process -FilePath $target -WorkingDirectory (Split-Path -Parent $target) -Verb RunAs
+}
+'ok'
+`
+
+/**
+ * «Run as administrator»: the UAC prompt belongs to the user, and declining it is an error we
+ * report instead of a silent no-op. Only the two shapes «Run» covers may be elevated.
+ */
+export async function runFileAsAdmin(file: string): Promise<{ ok: true } | { error: string }> {
+  if (process.platform !== 'win32') return { error: 'unsupported' }
+  if (!path.isAbsolute(file) || !winRunnableExt(file)) return { error: 'not_executable' }
+  const raw = (await runPowerShell(WIN_RUN_ADMIN_SCRIPT, { MFM_RUN_PATH: file })).trim()
+  return raw === 'ok' ? { ok: true } : { error: 'elevation_failed' }
+}
 
 const appDirs = (): string[] => {
   const dirs = [path.join(os.homedir(), '.local/share/applications'), '/usr/share/applications']
@@ -1126,7 +1213,7 @@ export async function isDefaultFileManager(): Promise<boolean> {
     return current.includes('max-file-manager') || current.includes('mfm')
   }
   if (process.platform === 'win32') {
-    const defaults = await Promise.all(WIN_FOLDER_CLASSES.map(shellDefault))
+    const defaults = await Promise.all(WIN_FM_CLASSES.map(shellDefault))
     return defaults.every((d) => d === WIN_FM_VERB)
   }
   return false
@@ -1136,7 +1223,15 @@ export async function isDefaultFileManager(): Promise<boolean> {
 // A double-click on a folder (desktop included) is a ShellExecute on the folder's class, so the
 // per-user HKCU handler wins. Explorer windows still navigate in place — that is Explorer's own
 // behaviour and not something a registry handler can change.
-const WIN_FOLDER_CLASSES = ['Folder', 'Directory', 'Drive'] as const
+//
+// Only the two classes a *real* folder carries: `Directory` for a file-system folder, `Drive` for a
+// volume. `Folder` — the class this list used to include — is the base every shell namespace item
+// inherits (Control Panel, This PC, the Recycle Bin, a Store app's folder), so registering there made
+// Windows hand those to this app as well: clicking Control Panel launched it with
+// «::{26EE0668-…}» and no folder ever appeared. Special folders stay with Explorer now.
+const WIN_FM_CLASSES = ['Directory', 'Drive'] as const
+/** Classes an older build registered under; cleaned once so an existing install converges. */
+const WIN_LEGACY_CLASSES = ['Folder'] as const
 const WIN_FM_VERB = 'MaxFileManager'
 
 /** `"app.exe" "%1"`, or `"electron.exe" "<appDir>" "%1"` when running from a checkout. */
@@ -1175,12 +1270,12 @@ export async function setDefaultFileManagerWindows(
   if (!path.isAbsolute(exe)) return { ok: false, error: 'bad_path' }
   const command = windowsFileManagerCommand(exe, appDir, packaged)
   const previous: Record<string, string> = {}
-  for (const cls of WIN_FOLDER_CLASSES) {
+  for (const cls of WIN_FM_CLASSES) {
     previous[cls] = await shellDefault(cls)
     const base = `HKCU\\Software\\Classes\\${cls}\\shell`
     const verb = `${base}\\${WIN_FM_VERB}`
     const steps = [
-      ['add', verb, '/ve', '/d', 'Open with Max File Manager', '/f'],
+      ['add', verb, '/ve', '/d', 'Open with Max. File Manager', '/f'],
       ['add', `${verb}\\command`, '/ve', '/d', command, '/f'],
       ['add', base, '/ve', '/d', WIN_FM_VERB, '/f']
     ]
@@ -1188,7 +1283,29 @@ export async function setDefaultFileManagerWindows(
       if (!(await reg(step)).ok) return { ok: false, error: 'reg_failed', previous }
     }
   }
+  // A build before this one also owned `Folder`: drop that verb so special folders go back to
+  // Explorer without the user having to toggle the setting twice.
+  await releaseLegacyFolderVerb()
   return { ok: true, previous }
+}
+
+/**
+ * Removes the `Folder` verb an older build wrote, and only if it is still ours — another file
+ * manager may have taken that class over since, and its default verb must survive.
+ */
+async function releaseLegacyFolderVerb(): Promise<boolean> {
+  if ((await shellDefault('Folder')) !== WIN_FM_VERB) return false
+  const base = `HKCU\\Software\\Classes\\Folder\\shell`
+  await reg(['delete', `${base}\\${WIN_FM_VERB}`, '/f'])
+  // an empty default would break every special folder, so Explorer's own verb goes back
+  await repairFolderOpen('Folder')
+  return true
+}
+
+/** One-time convergence for an install that registered under `Folder` before this build. */
+export async function migrateWindowsShellRegistration(): Promise<void> {
+  if (process.platform !== 'win32') return
+  await releaseLegacyFolderVerb()
 }
 
 /** The standard Explorer command for a folder; `%SystemRoot%` needs REG_EXPAND_SZ. */
@@ -1216,18 +1333,106 @@ async function repairFolderOpen(cls: string): Promise<void> {
   await reg(['add', `HKCU\\Software\\Classes\\${cls}\\shell`, '/ve', '/d', 'open', '/f'])
 }
 
-/** Undo: drop the verb and give each class its old default back (empty → remove the value). */
+/**
+ * Undo: drop the verb and give each class its old default back (empty → the Explorer verb). A class
+ * this app never touched is left alone: another file manager may own it now.
+ */
 export async function clearDefaultFileManagerWindows(
   previous: Record<string, string> | null
 ): Promise<{ ok: boolean }> {
-  for (const cls of WIN_FOLDER_CLASSES) {
+  for (const cls of [...WIN_FM_CLASSES, ...WIN_LEGACY_CLASSES]) {
     const base = `HKCU\\Software\\Classes\\${cls}\\shell`
+    const recorded = previous?.[cls]
+    if (!recorded && (await shellDefault(cls)) !== WIN_FM_VERB) continue
     await reg(['delete', `${base}\\${WIN_FM_VERB}`, '/f'])
-    const was = previous?.[cls] ?? ''
+    const was = recorded ?? ''
     if (was && was !== WIN_FM_VERB && was !== 'none') await reg(['add', base, '/ve', '/d', was, '/f'])
     else await repairFolderOpen(cls)
   }
   return { ok: true }
+}
+
+/** Bus names desktop applications ask for when they show a folder; the second one is dolphin's own. */
+const FILE_MANAGER1_NAMES = ['org.freedesktop.FileManager1', 'org.kde.dolphin.FileManager1'] as const
+
+/**
+ * The FileManager1 bridge as a *runnable file*. Nothing inside app.asar can be executed, so a
+ * packaged build uses the copy electron-builder puts beside the archive (`linux.extraResources`);
+ * a checkout uses the script in its own tree.
+ */
+export async function fileManager1Bridge(
+  appPath: string,
+  packaged: boolean,
+  resourcesPath: string
+): Promise<string | null> {
+  const candidates = packaged
+    ? [path.join(resourcesPath, 'filemanager1-bridge.py')]
+    : [path.join(appPath, 'src', 'main', 'filemanager1-bridge.py')]
+  for (const file of candidates) {
+    if (await fs.access(file).then(() => true, () => false)) return file
+  }
+  return null
+}
+
+/** Stops a bridge still running another build's script, so the bus activates the one just written. */
+function stopBridge(script: string): void {
+  if (!path.isAbsolute(script) || path.basename(script) !== 'filemanager1-bridge.py') return
+  try {
+    execFile('pkill', ['-f', script], { timeout: 2000 }, () => undefined)
+  } catch {
+    // no pkill: the old bridge keeps the name until the session ends, nothing else to do
+  }
+}
+
+/**
+ * Starts the bridge when this build's copy is not already running.
+ *
+ * Owning the bus name matters more than the activation file: KDE registers
+ * `org.freedesktop.FileManager1` for `plasma-dolphin.service`, and while that unit is masked a call
+ * that has to *activate* a handler fails with «UnitMasked». A running handler simply answers.
+ */
+export async function startFileManager1Bridge(script: string): Promise<void> {
+  const running = await new Promise<boolean>((resolve) => {
+    try {
+      execFile('pgrep', ['-f', script], (err, out) => resolve(!err && String(out ?? '').trim() !== ''))
+    } catch {
+      resolve(false)
+    }
+  })
+  if (running) return
+  try {
+    const child = spawn(script, [], { detached: true, stdio: 'ignore' })
+    child.on('error', () => undefined)
+    child.unref()
+  } catch {
+    // the bridge is optional: without it the desktop simply keeps its own handler
+  }
+}
+
+/**
+ * Points `org.freedesktop.FileManager1` at `bridge` — the name Firefox, Chrome, VS Code and
+ * Telegram call for «open containing folder»/«show in folder».
+ *
+ * Each build writes its own path: a checkout's service file names a script inside that checkout
+ * (it breaks as soon as the checkout moves, and the request then arrived carrying the checkout's
+ * app directory), and a packaged build must not name a path inside app.asar, which never runs.
+ * Returns whether any file had to change.
+ */
+export async function installFileManager1Service(bridge: string): Promise<boolean> {
+  await fs.chmod(bridge, 0o755).catch(() => undefined)
+  const dir = path.join(os.homedir(), '.local', 'share', 'dbus-1', 'services')
+  await fs.mkdir(dir, { recursive: true }).catch(() => undefined)
+  let changed = false
+  for (const name of FILE_MANAGER1_NAMES) {
+    const file = path.join(dir, `${name}.service`)
+    const content = `[D-BUS SERVICE]\nName=${name}\nExec=${bridge}\n`
+    const current = await fs.readFile(file, 'utf8').catch(() => '')
+    if (current === content) continue
+    stopBridge(/^Exec=(.+)$/m.exec(current)?.[1]?.trim() ?? '')
+    await fs.writeFile(file, content, 'utf8').catch(() => undefined)
+    changed = true
+  }
+  return changed
 }
 
 /** Set max-file-manager as the system default file manager (folder handler). */
@@ -1252,10 +1457,10 @@ export async function setDefaultFileManager(
 Type=Application
 Version=1.0
 Name=مدیر فایل مکس
-Name[en]=Max File Manager
+Name[en]=Max. File Manager
 Comment=File manager (dual pane, tabs, sync)
 Comment[en]=Dual-pane file manager
-Exec=${bin} ${dir} %U
+Exec=${bin} ${dir} --open %U
 Icon=${iconPath}
 Terminal=false
 Categories=System;FileManager;Utility;
@@ -1267,24 +1472,17 @@ StartupWMClass=max-file-manager
     await fs.mkdir(appDir, { recursive: true }).catch(() => {})
     await fs.writeFile(desktopFile, content, 'utf8').catch(() => {})
 
-    // Install org.freedesktop.FileManager1 DBus services so Firefox, Chrome, etc. use max-file-manager
-    const dbusDir = path.join(home, '.local', 'share', 'dbus-1', 'services')
-    const bridgeScript = path.join(dir, 'src', 'main', 'filemanager1-bridge.py')
-    if (await fs.access(bridgeScript).then(() => true, () => false)) {
-      await fs.mkdir(dbusDir, { recursive: true }).catch(() => {})
-      const srvContent = `[D-BUS Service]\nName=org.freedesktop.FileManager1\nExec=${bridgeScript}\n`
-      await fs.writeFile(path.join(dbusDir, 'org.freedesktop.FileManager1.service'), srvContent, 'utf8').catch(() => {})
-      await fs.writeFile(path.join(dbusDir, 'org.kde.dolphin.FileManager1.service'), srvContent, 'utf8').catch(() => {})
+    // Firefox, Chrome, VS Code, Telegram… ask org.freedesktop.FileManager1 for «open containing
+    // folder»; the name points at this build's own bridge, never at another build's copy.
+    const bridgeScript = await fileManager1Bridge(dir, packaged, process.resourcesPath ?? '')
+    if (bridgeScript) {
+      await installFileManager1Service(bridgeScript)
 
       // Mask & stop plasma-dolphin.service if on KDE so it does not intercept FileManager1
       execFile('systemctl', ['--user', 'stop', 'plasma-dolphin.service'], { timeout: 2000 }, () => {})
       execFile('systemctl', ['--user', 'mask', 'plasma-dolphin.service'], { timeout: 2000 }, () => {})
 
-      // Start the bridge in background
-      try {
-        const child = spawn(bridgeScript, [], { detached: true, stdio: 'ignore' })
-        child.unref()
-      } catch {}
+      await startFileManager1Bridge(bridgeScript)
     }
 
     return new Promise((resolve) => {

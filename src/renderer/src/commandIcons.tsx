@@ -2,6 +2,7 @@ import type { JSX } from 'react'
 import {
   ArchiveIcon,
   ArchiveOpenIcon,
+  AudioIcon,
   ChevronLeftIcon,
   CloudIcon,
   DriveIcon,
@@ -21,6 +22,7 @@ import {
   InfoIcon,
   PaletteIcon,
   PinIcon,
+  PlayIcon,
   PlusIcon,
   PreviewIcon,
   RefreshIcon,
@@ -32,7 +34,9 @@ import {
   StarIcon,
   TrashIcon,
   UndoIcon,
-  XIcon
+  XIcon,
+  ZoomInIcon,
+  ZoomOutIcon
 } from './Icons'
 import type { CommandId } from './commands'
 
@@ -59,6 +63,8 @@ export const CMD_ICON: Record<CommandId, JSX.Element> = {
   refresh: <RefreshIcon />,
   up: <ChevronLeftIcon />,
   previewPane: <PreviewIcon />,
+  music: <AudioIcon />,
+  videoWindow: <PlayIcon />,
   gallery: <EyeIcon />,
   flat: <ListIcon />,
   dupes: <DupeIcon />,
@@ -71,6 +77,8 @@ export const CMD_ICON: Record<CommandId, JSX.Element> = {
   nextTab: <SplitIcon />,
   addressBar: <PinIcon />,
   toggleView: <GridIcon />,
+  zoomIn: <ZoomInIcon />,
+  zoomOut: <ZoomOutIcon />,
   toggleLayout: <SplitIcon />,
   terminal: <ChevronLeftIcon />,
   reveal: <DriveIcon />,
