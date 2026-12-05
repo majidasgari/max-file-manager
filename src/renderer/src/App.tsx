@@ -1380,11 +1380,17 @@ export default function App() {
       .registerHotkey(accel)
       .then((r) => {
         if (prefs.hotkeyEnabled && !r.ok) {
-          const hint =
-            api.platform === 'linux'
-              ? ` — ${t('روی X11 کار می‌کند؛ روی Wayland باید همان کلید را در تنظیمات KDE به «Add Command» بدهی (راهنما در docs/INTEGRATION.md)')}`
-              : ''
-          setNote(`${t('کلید سراسری ثبت نشد')}: ${prefs.hotkey}${hint}`)
+          // macOS owns Option+E through the Carbon helper (it also works while the app is
+          // closed); globalShortcut then reports a conflict that is not an error for the user.
+          const helperOwns =
+            api.platform === 'darwin' && /^(alt|option)\+e$/i.test(prefs.hotkey.trim())
+          if (!helperOwns) {
+            const hint =
+              api.platform === 'linux'
+                ? ` — ${t('روی X11 کار می‌کند؛ روی Wayland باید همان کلید را در تنظیمات KDE به «Add Command» بدهی (راهنما در docs/INTEGRATION.md)')}`
+                : ''
+            setNote(`${t('کلید سراسری ثبت نشد')}: ${prefs.hotkey}${hint}`)
+          }
         }
       })
   }, [prefs.hotkey, prefs.hotkeyEnabled])

@@ -922,6 +922,8 @@ const EN: Record<string, string> = {
   'اگر فایل مقصد جدیدتر یا هم‌زمان باشد، منتقل نشود': 'skip when the destination file is newer or the same age',
   'مثال: Super+E یا Ctrl+Alt+M': 'for example Super+E or Ctrl+Alt+M',
   'کلیدها را بزن (مثلاً Option+E) یا دستی بنویس': 'Press the keys (e.g. Option+E) or type it',
+  'Option+E را helper سیستم می‌گیرد (حتی وقتی برنامه بسته است)؛ برای ترکیب دیگر کلیدها را بزن یا دستی بنویس':
+    'Option+E is owned by the system helper (it works even when the app is closed); press the keys for another combination or type it',
   'کلیدها را بزن (مثلاً Super+E) یا دستی بنویس': 'Press the keys (e.g. Super+E) or type it',
   'تک‌نمونه (single instance)': 'Single instance',
   'خالی = همان نشست قبلی': 'empty = the previous session',
