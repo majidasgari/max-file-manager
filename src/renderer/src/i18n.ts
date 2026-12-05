@@ -914,6 +914,8 @@ const EN: Record<string, string> = {
   'در آخرین عکس به اولی برگردد': 'wrap from the last photo to the first',
   'کیلوبایت بر ثانیه؛ ۰ یعنی بی‌نهایت': 'kilobytes per second; 0 means unlimited',
   'دوبار کلیک روی فایل': 'double-click on a file',
+  'سند متنی در هر سه حالت با ادیتور خود برنامه باز می‌شود؛ درون همین پنجره یا پنجرهٔ جدا را «باز کردن در همان پنجره» تعیین می‌کند. مارک‌داون حتی در حالت «اجرا» هم به ادیتور می‌رود و فقط برنامهٔ پیش‌فرض دستی برای آن پسوند بر آن مقدم است.':
+    'A text document opens in the built-in editor in all three modes; «Open in this window» decides whether that is the pane or a separate window. Markdown goes to the editor even under «Run», and only a default app chosen for its extension overrides that.',
   'پرسش قبل از سطل بازیافت یا حذف قطعی': 'ask before trashing or deleting',
   'خاموش = حذف قطعی': 'off = delete permanently',
   'اگر فایل مقصد جدیدتر یا هم‌زمان باشد، منتقل نشود': 'skip when the destination file is newer or the same age',

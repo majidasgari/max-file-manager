@@ -14,6 +14,11 @@ type Props = {
   theme: 'dark' | 'light'
   /** sit in the preview slot instead of covering the window */
   docked?: boolean
+  /**
+   * The narrow side panel only *reads* Markdown (renderer + «ویرایش»); every other home of the
+   * editor — the in-pane dock, the maximized view and its own window — edits it.
+   */
+  readMarkdown?: boolean
   onToggleMax?(): void
   /** the standalone window already has caption buttons */
   hideClose?: boolean
@@ -32,6 +37,7 @@ export function Editor({
   path,
   theme,
   docked = false,
+  readMarkdown = false,
   onToggleMax,
   hideClose = false,
   onClose,
@@ -303,8 +309,8 @@ export function Editor({
   const showMdPane = isMd && !rich && split && side !== 'pdf'
 
   // In the side preview a markdown file is *read*, not edited: a viewer and one Edit button.
-  // The full editor (maximized or its own window) keeps the split PDF half.
-  if (docked && isMd) {
+  // The pane dock, the maximized view and the standalone window keep the full editor (split PDF).
+  if (readMarkdown && isMd) {
     return (
       <div className="ed-shell docked ed-viewer">
         <header className="ed-head">

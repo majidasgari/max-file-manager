@@ -406,21 +406,31 @@ test('matchCustomCommand: matches file extensions and folder patterns accurately
   assert.equal(matchCustomCommand({ pattern: '*' }, '/home/user/myfolder', true), true)
 })
 
-test('openAction: the «Run» preference beats the HTML preview and the built-in editor', () => {
-  // the regression: a document type stayed in the preview pane even with double-click = Run
-  assert.equal(openAction(e('notes.md', false, 10, 0, 'md'), 'open'), 'external')
+test('openAction: a text document opens in the editor, Markdown even under «Run»', () => {
+  // A document type belongs to the built-in editor in every mode; the pane or its own window is the
+  // «open in this window» setting's call, so the action is the same either way.
+  assert.equal(openAction(e('notes.md', false, 10, 0, 'md'), 'open'), 'editorWindow')
+  assert.equal(openAction(e('readme.markdown', false, 10, 0, 'markdown'), 'open'), 'editorWindow')
+  assert.equal(openAction(e('page.mdx', false, 10, 0, 'mdx'), 'open'), 'editorWindow')
+  // «Run» still means the desktop app for the rest of the text types, HTML and code
+  assert.equal(openAction(e('notes.txt', false, 10, 0, 'txt'), 'open'), 'external')
+  assert.equal(openAction(e('LICENSE', false, 10, 0, ''), 'open'), 'external')
   assert.equal(openAction(e('page.html', false, 10, 0, 'html'), 'open'), 'external')
   assert.equal(openAction(e('app.php', false, 10, 0, 'php'), 'open'), 'external')
   // folders always navigate, archives always open the reader, a chosen app always wins
   assert.equal(openAction(e('src', true), 'open'), 'navigate')
   assert.equal(openAction(e('bundle.zip', false, 10, 0, 'zip'), 'open'), 'archive')
   assert.equal(openAction(e('photo.png', false, 10, 0, 'png'), 'open', { hasDefaultApp: true }), 'external')
-  // the other modes keep their specialised behaviour
-  assert.equal(openAction(e('notes.md', false, 10, 0, 'md'), 'preview'), 'preview')
+  assert.equal(openAction(e('notes.md', false, 10, 0, 'md'), 'open', { hasDefaultApp: true }), 'external')
+  // Preview and Gallery keep their specialised behaviour for everything that is not text
   assert.equal(openAction(e('page.html', false, 10, 0, 'html'), 'gallery'), 'preview')
   assert.equal(openAction(e('photo.png', false, 10, 0, 'png'), 'gallery'), 'gallery')
-  // a document in «Gallery» mode gets its own window: the in-pane editor would cover the manager
+  assert.equal(openAction(e('photo.png', false, 10, 0, 'png'), 'preview'), 'preview')
+  // every text type in Preview and Gallery is the editor too — Markdown is no special case there
+  assert.equal(openAction(e('notes.md', false, 10, 0, 'md'), 'preview'), 'editorWindow')
+  assert.equal(openAction(e('notes.txt', false, 10, 0, 'txt'), 'preview'), 'editorWindow')
   assert.equal(openAction(e('notes.md', false, 10, 0, 'md'), 'gallery'), 'editorWindow')
+  assert.equal(openAction(e('notes.txt', false, 10, 0, 'txt'), 'gallery'), 'editorWindow')
   assert.equal(openAction(e('LICENSE', false, 10, 0, ''), 'gallery'), 'editorWindow')
   // …and an archive in that same mode is a thing to look inside: the reader, not a preview that
   // leaves the user one click short of the files (a 17 MB ZIP was the report)

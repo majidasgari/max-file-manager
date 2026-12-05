@@ -443,6 +443,12 @@ const EDITOR_EXT = new Set(['txt', 'text', 'log', 'md', 'markdown', 'mdx', 'rst'
 export const opensInEditor = (e: Pick<Entry, 'dir' | 'ext'>): boolean =>
   !e.dir && (e.ext === '' || EDITOR_EXT.has(e.ext.toLowerCase()))
 
+/** Markdown, the one text type whose double-click edits even when the preference is «Run». */
+const MARKDOWN_EXT = new Set(['md', 'markdown', 'mdx'])
+
+export const isMarkdownDoc = (e: Pick<Entry, 'dir' | 'ext'>): boolean =>
+  !e.dir && MARKDOWN_EXT.has(e.ext.toLowerCase())
+
 /** One keystroke of list/grid navigation. */
 export type NavMove = 'up' | 'down' | 'left' | 'right' | 'pageUp' | 'pageDown' | 'first' | 'last'
 
@@ -568,7 +574,6 @@ export type OpenAction =
   | 'archive'
   | 'preview'
   | 'gallery'
-  | 'editor'
   /** the document belongs in its own window, not in the pane or a side panel */
   | 'editorWindow'
   | 'playlist'
@@ -576,9 +581,11 @@ export type OpenAction =
 /**
  * What a double-click on an entry should do.
  *
- * Kept pure so the preference can be tested. «Run» is the user's explicit request for the system
- * app, so it wins over the per-type defaults (HTML preview, built-in editor); Preview and Gallery
- * keep their specialised behaviour for everything that is not an image or a document.
+ * Kept pure so the preference can be tested. A text document belongs to the built-in editor in every
+ * mode — the pane or its own window is `App`'s decision («open in this window») — and Markdown
+ * overrides «Run» as well, because editing it is what its double-click is for. «Run» still wins for
+ * every other text type and for the HTML preview; Preview and Gallery keep their specialised
+ * behaviour for everything that is not an image or a document.
  */
 export function openAction(
   e: Pick<Entry, 'dir' | 'name' | 'ext' | 'path' | 'size'>,
@@ -606,17 +613,14 @@ export function openAction(
     // over the limit: Gallery keeps it in the preview panel, «Open» hands it to the desktop app
     if (mode === 'gallery' && !opts.virtual) return 'preview'
   }
-  // «Gallery» double-click: a document belongs in its own window — the in-pane editor covers the
-  // file manager, while the archive reader (above) takes the pane over on purpose.
-  if (mode === 'gallery' && !opts.virtual) {
-    if (opensInEditor(e)) return 'editorWindow'
-  }
+  // a text document is the editor's job in every mode; «Run» hands everything else to the desktop
+  // app, except Markdown, whose double-click is expected to edit
+  if (!opts.virtual && opensInEditor(e) && (mode !== 'open' || isMarkdownDoc(e))) return 'editorWindow'
 
   if (mode === 'open') return 'external'
   if (mode === 'preview') return 'preview'
   if (isHtmlPath(e.path) && !opts.virtual) return 'preview'
   if (isImage(e.ext) && mode === 'gallery') return 'gallery'
-  if (opensInEditor(e) && !opts.virtual) return 'editor'
   return 'external'
 }
 
