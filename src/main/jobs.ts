@@ -513,7 +513,9 @@ export function createEngine(emit: (job: Job) => void, remote?: RemoteFs): Engin
           const { src, target } = pair
           if (ctl.cancelled) break
           job.current = baseOf(src)
-          push(job, true)
+          // throttled on purpose: one forced emit per source is 1800 IPC messages and 1800 App
+          // renders per second for a multi-selection, and the window stops answering
+          push(job)
           try {
             // A move inside one filesystem is a rename: not a byte is read, so it costs only the
             // measurement walk above. A taken name (policies that replace) or another filesystem
@@ -655,7 +657,8 @@ export function createEngine(emit: (job: Job) => void, remote?: RemoteFs): Engin
           const p = list[i]
           if (ctl.cancelled) break
           job.current = baseOf(p)
-          push(job, true)
+          // same as a transfer: a forced emit per item floods the renderer during a bulk delete
+          push(job)
           try {
             if (isRemotePath(p)) {
               // a remote store has no recycle bin: this call is permanent whatever the flag says
