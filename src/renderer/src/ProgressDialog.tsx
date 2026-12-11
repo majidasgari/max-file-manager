@@ -30,6 +30,8 @@ type Props = {
   onPause(id: string): void
   onResume(id: string): void
   onCancel(id: string): void
+  /** hold or release every waiting job in the queue */
+  onHoldAll(on: boolean): void
   /** collapse to the bottom strip without stopping anything */
   onMinimize(): void
 }
@@ -57,6 +59,7 @@ export function ProgressDialog({
   onPause,
   onResume,
   onCancel,
+  onHoldAll,
   onMinimize
 }: Props) {
   const live = jobs.filter(isLiveJob)
@@ -77,8 +80,10 @@ export function ProgressDialog({
   const measuring = main.state === 'running' && main.bytes === 0
   // nothing accounted for yet: a trash call or the first chunk is in flight, so the bar is honest
   // only as an indeterminate pulse instead of a frozen 0%
-  const pending = main.state === 'running' && main.done === 0
+  const pending = (main.state === 'running' && main.done === 0) || main.state === 'queued'
   const queued = live.filter((j) => j.state === 'queued').length
+  /** the queue will not advance until «شروع صف» */
+  const heldQueue = live.some((j) => j.state === 'queued' && !!j.hold)
   const onDetails = openId === main.id
 
   return (
@@ -90,7 +95,7 @@ export function ProgressDialog({
           </span>
           <div className="jobdlg-titles">
             <div className="dialog-title">
-              {t(KIND_TITLE[main.kind])}
+              {t(main.state === 'queued' ? 'در صف' : KIND_TITLE[main.kind])}
               <span className="dialog-sub" dir="auto" title={main.label}>
                 {main.label}
               </span>
@@ -128,7 +133,9 @@ export function ProgressDialog({
         </div>
 
         <div className="jobdlg-meta">
-          {measuring ? (
+          {main.state === 'queued' ? (
+            <span>{t('در انتظار شروع')}</span>
+          ) : measuring ? (
             <span>{t('در حال شمارش…')}</span>
           ) : (
             <>
@@ -181,6 +188,16 @@ export function ProgressDialog({
             >
               {main.state === 'paused' ? <PlayIcon size={13} /> : <PauseIcon size={13} />}
               {main.state === 'paused' ? t('ادامه') : t('مکث')}
+            </button>
+          )}
+          {queued > 0 && (
+            <button
+              className={heldQueue ? 'btn' : 'btn ghost'}
+              title={heldQueue ? t('شروع کارهای در صف') : t('نگه داشتن کارهای در صف')}
+              onClick={() => onHoldAll(!heldQueue)}
+            >
+              {heldQueue ? <PlayIcon size={13} /> : <PauseIcon size={13} />}
+              {heldQueue ? t('شروع صف') : t('توقف صف')}
             </button>
           )}
           <span className="spacer" />

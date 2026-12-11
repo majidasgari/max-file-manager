@@ -418,6 +418,8 @@ export type Job = {
   conflict?: ConflictPolicy
   /** a delete job's flavour: permanent, or to the OS trash */
   permanent?: boolean
+  /** a job added to the queue on purpose waits for «شروع صف» (state stays `queued`) */
+  hold?: boolean
   current: string
   errors: string[]
 }
@@ -945,11 +947,15 @@ export type Api = {
         skipExisting?: boolean
         newerOnly?: boolean
         limitBps?: number
+        /** enqueue only: the job waits for «شروع صف» */
+        hold?: boolean
       }
     ): Promise<Job>
     pause(id: string): Promise<void>
     resume(id: string): Promise<void>
     cancel(id: string): Promise<void>
+    /** hold/release waiting jobs; `null` ids means the whole queue */
+    hold(ids: string[] | null, on: boolean): Promise<void>
     list(): Promise<Job[]>
     files(id: string): Promise<JobLog | null>
     clear(): Promise<void>

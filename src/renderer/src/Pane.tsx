@@ -200,7 +200,7 @@ const ROW = 28
 const COMPACT_ROW = 26
 const COMPACT_MIN_W = 170
 /** a tile grows with its width: bigger thumbnail, same number of name lines underneath */
-const tileGeo = (width: number, nameLines: number, metaLines = 0) => {
+export const tileGeo = (width: number, nameLines: number, metaLines = 0) => {
   const w = Math.max(80, Math.min(240, Math.round(width) || 108))
   const thumb = Math.round(w * 0.66)
   // the name is the one line of text the eye is on all day; the geometry follows the font, so a

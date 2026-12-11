@@ -4,7 +4,7 @@ import { api } from './api'
 import type { Job, SyncProgress } from './api'
 import { fa, fmtSize } from './format'
 import { durationText } from './sync-view.ts'
-import { ChevronDownIcon, GaugeIcon, SwapIcon, XIcon } from './Icons'
+import { ChevronDownIcon, GaugeIcon, PauseIcon, PlayIcon, SwapIcon, XIcon } from './Icons'
 import {
   isLiveJob,
   JobCard,
@@ -29,6 +29,8 @@ type Props = {
   onPause(id: string): void
   onResume(id: string): void
   onCancel(id: string): void
+  /** hold or release everything still waiting in the queue */
+  onHoldAll(on: boolean): void
   onClear(): void
   /** the sync run currently in progress, if any */
   sync?: SyncProgress | null
@@ -49,6 +51,7 @@ export function JobsBar({
   onPause,
   onResume,
   onCancel,
+  onHoldAll,
   onClear,
   sync,
   syncPaused,
@@ -89,6 +92,8 @@ export function JobsBar({
   const count = (state: Job['state']) => jobs.filter((j) => j.state === state).length
   const running = count('running') + (syncLive ? 1 : 0)
   const queued = count('queued')
+  /** at least one waiting job refuses to start until «شروع صف» */
+  const heldQueue = jobs.some((j) => j.state === 'queued' && !!j.hold)
   const finished = count('done') + count('cancelled') + count('error')
   const failed = count('error')
   // collapsed, the header still carries the whole run: bytes over bytes, not a job count
@@ -134,6 +139,16 @@ export function JobsBar({
           <span className="jobs-chip run">{t('{n} در حال اجرا', { n: fa(running) })}</span>
         )}
         {queued > 0 && <span className="jobs-chip">{t('{n} در صف', { n: fa(queued) })}</span>}
+        {queued > 0 && (
+          <button
+            className={'jobs-chip act' + (heldQueue ? ' run' : '')}
+            title={heldQueue ? t('شروع کارهای در صف') : t('نگه داشتن کارهای در صف')}
+            onClick={() => onHoldAll(!heldQueue)}
+          >
+            {heldQueue ? <PlayIcon size={10} /> : <PauseIcon size={10} />}
+            {heldQueue ? t('شروع صف') : t('توقف صف')}
+          </button>
+        )}
         {finished > 0 && (
           <span className="jobs-chip ok">{t('{n} انجام شد', { n: fa(finished) })}</span>
         )}
@@ -189,6 +204,8 @@ export function JobsBar({
             const pct = jobPct(j)
             const eta = jobEta(j)
             const live = isLiveJob(j)
+            // a waiting job can be held: same button as pause, but it only leaves its place in the queue
+            const held = j.state === 'queued' && !!j.hold
             const chips: Chip[] = []
             if (j.skipped) chips.push({ text: t('{n} رد‌شده', { n: fa(j.skipped) }), tone: 'warn', title: t('با فیلتر انتقال رد شد') })
             if (j.overwrites)
@@ -203,7 +220,7 @@ export function JobsBar({
               <JobCard
                 key={j.id}
                 tone={j.state}
-                stateText={t(STATE_LABEL[j.state])}
+                stateText={held ? t('در صف · نگه داشته') : t(STATE_LABEL[j.state])}
                 icon={<JobIcon job={j} />}
                 label={j.label}
                 title={j.current || j.label}
@@ -211,11 +228,9 @@ export function JobsBar({
                 dest={j.dest || undefined}
                 pct={pct}
                 chips={chips}
-                paused={j.state === 'paused'}
+                paused={j.state === 'paused' || held}
                 onPause={
-                  live && j.state !== 'queued'
-                    ? () => (j.state === 'paused' ? onResume(j.id) : onPause(j.id))
-                    : undefined
+                  live ? () => (j.state === 'paused' || held ? onResume(j.id) : onPause(j.id)) : undefined
                 }
                 onCancel={live ? () => onCancel(j.id) : undefined}
                 meta={

@@ -2317,6 +2317,10 @@ app.whenReady().then(async () => {
       }
       case 'jobs_list':
         return engine.list()
+      case 'job_hold': {
+        const ids = anyList(args.ids)
+        return engine.hold(ids.length ? ids : null, args.on !== false)
+      }
       case 'job_files':
         return engine.files(String(args.id ?? ''))
       case 'undo_depth':
@@ -2377,7 +2381,8 @@ app.whenReady().then(async () => {
             skipExisting: !!args.skipExisting,
             newerOnly: !!args.newerOnly
           }),
-          limitBps: Number(args.limitBps ?? 0) || 0
+          limitBps: Number(args.limitBps ?? 0) || 0,
+          hold: args.hold === true
         }
         return engine.start(tool === 'copy' ? 'copy' : 'move', files, dest, opts)
       }
@@ -3311,6 +3316,9 @@ app.whenReady().then(async () => {
   ipcMain.handle('job:pause', (_e, id: string) => engine.pause(id))
   ipcMain.handle('job:resume', (_e, id: string) => engine.resume(id))
   ipcMain.handle('job:cancel', (_e, id: string) => engine.cancel(id))
+  ipcMain.handle('job:hold', (_e, ids: string[] | null, on: boolean) =>
+    engine.hold(Array.isArray(ids) ? ids : null, on === true)
+  )
   ipcMain.handle('job:list', () => engine.list())
   ipcMain.handle('job:files', (_e, id: string) => (typeof id === 'string' ? engine.files(id) : null))
   ipcMain.handle('job:clear', () => engine.clear())

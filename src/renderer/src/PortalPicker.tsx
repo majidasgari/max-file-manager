@@ -1,25 +1,46 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, type Entry, type PortalRequestData } from './api'
 import { matchesPortalFilter } from '../../shared/portal-filters.ts'
-import { cleanMarkNames, crumbs, baseName, fa, fmtDate, fmtSize, groupEntries, isImage, isVideo, joinPath, orderEntries, thumbUrl, type GroupKey, type SortKey } from './format'
+import { cleanMarkNames, crumbs, baseName, fa, fmtDate, fmtSize, groupEntries, isImage, isVideo, joinPath, modeString, orderEntries, thumbUrl, typeLabel, type GroupKey, type SortKey } from './format'
 import { ArrowUpIcon, ChevronDownIcon, ChevronLeftIcon, CompactIcon, ConfirmIcon, EntryIcon, EyeIcon, EyeOffIcon, FolderIcon, GridIcon, HomeIcon, ListIcon, PlayIcon, PreviewIcon, RefreshIcon, StarIcon } from './Icons'
 import { PreviewPanel } from './PreviewPanel'
-import { type FolderView } from './Pane'
+import { tileGeo, type FolderView } from './Pane'
 import { PURE_ICON_SET } from './pure-icons'
-import { folderFormatFor, mergePrefs, migrateLegacy, type Prefs } from './prefs'
+import { folderFormatFor, mergePrefs, migrateLegacy, type ColId, type Prefs } from './prefs'
 import { t } from './i18n'
 import { applyPrefs } from './apply-prefs'
 
 const ROW_H = 38
 const GROUP_H = 24
-const GRID_TILE_W = 112
-const GRID_TILE_H = 130
 const COMPACT_ROW = 30
 const COMPACT_MIN_W = 170
 const OVERSCAN = 8
 
 type Place = { name: string; path: string }
 type View = 'list' | 'grid' | 'compact'
+
+/** The panes' `gridMeta` caption, built from the entry alone; a rating lives in the folder's
+ *  `.mfm.json`, which the picker never loads, so that column stays blank here. */
+const metaCell = (id: ColId, e: Entry, p: Prefs): string => {
+  switch (id) {
+    case 'type':
+      return typeLabel(e)
+    case 'size':
+      return fmtSize(e.size, e.dir, p.sizeFormat)
+    case 'date':
+      return fmtDate(e.mtime, p.dateFormat, p.showSeconds)
+    case 'mode':
+      return e.mode != null ? modeString(e.mode) : ''
+    case 'owner':
+      return e.uid != null ? `${fa(e.uid)}:${fa(e.gid ?? 0)}` : ''
+    case 'links':
+      return e.nlink != null ? fa(e.nlink) : ''
+    case 'dims':
+      return e.w && e.h ? `${fa(e.w)}×${fa(e.h)}` : ''
+    default:
+      return ''
+  }
+}
 
 export function PortalPicker() {
   const [request, setRequest] = useState<PortalRequestData | null>(null)
@@ -226,12 +247,15 @@ export function PortalPicker() {
 
   // All three layouts stay windowed: only the rows/tiles touching the viewport are mounted.
   const isList = view === 'list'
+  // Grid geometry is the panes' own helper, so the dialog follows the tile-size and caption
+  // settings instead of a fixed box that clipped every long name to one line.
+  const TILE = tileGeo(prefs?.tileSize ?? 108, prefs?.gridNameLines ?? 2, (prefs?.gridMeta ?? []).length)
   const cols = isList
     ? 1
     : view === 'compact'
       ? Math.max(1, Math.floor((Math.max(1, contentWidth) - 8) / COMPACT_MIN_W))
-      : Math.max(1, Math.floor(Math.max(1, contentWidth) / GRID_TILE_W))
-  const itemH = isList ? ROW_H : view === 'compact' ? COMPACT_ROW : GRID_TILE_H
+      : Math.max(1, Math.floor(Math.max(1, contentWidth) / TILE.w))
+  const itemH = isList ? ROW_H : view === 'compact' ? COMPACT_ROW : TILE.h
   const compactW = Math.max(120, Math.floor((Math.max(1, contentWidth) - 8) / cols))
   const gridW = Math.max(96, Math.floor((Math.max(1, contentWidth) - 8) / cols))
 
@@ -469,6 +493,10 @@ export function PortalPicker() {
   const acceptLabel = request.acceptLabel || (request.operation === 'open'
     ? request.directory ? t('انتخاب پوشه') : t('باز کردن')
     : request.operation === 'saveFiles' ? t('انتخاب پوشه') : t('ذخیره'))
+  // the embedded editors (office, pdf, csv) draw their own theme; `system` needs the resolved one
+  const theme: 'dark' | 'light' = prefs.theme === 'system'
+    ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+    : prefs.theme
 
   return (
     <main className="portal-picker" tabIndex={0} onKeyDown={keyboard}>
@@ -662,7 +690,7 @@ export function PortalPicker() {
                   >
                     <span className="picker-name"><EntryIcon entry={entry} size={18} iconSet={iconSet} /><span dir="auto">{entry.name}</span></span>
                     <span className="picker-size">{entry.dir ? '—' : fmtSize(entry.size, false, prefs.sizeFormat)}</span>
-                    <span className="picker-date" dir="ltr">{fmtDate(entry.mtime, prefs.dateFormat)}</span>
+                    <span className="picker-date" dir="ltr">{fmtDate(entry.mtime, prefs.dateFormat, prefs.showSeconds)}</span>
                   </div>
                 )
               })}
@@ -694,16 +722,16 @@ export function PortalPicker() {
                 }
                 const video = !entry.dir && isVideo(entry.ext)
                 const pic = !entry.dir && (isImage(entry.ext) || video)
-                const thumbSize = Math.max(48, Math.min(88, gridW - 26))
+                const meta = prefs.gridMeta.map((c) => metaCell(c, entry, prefs)).filter(Boolean)
                 return (
                   <div
                     key={entry.path}
                     className={`picker-tile${on ? ' selected' : ''}${activeClass}`}
                     style={{
-                      top: row * GRID_TILE_H,
+                      top: row * TILE.h,
                       insetInlineStart: col * gridW,
                       width: gridW - 6,
-                      height: GRID_TILE_H - 6
+                      height: TILE.h
                     }}
                     title={entry.path}
                     onClick={(e) => selectEntry(entry, index, e)}
@@ -711,9 +739,9 @@ export function PortalPicker() {
                   >
                     <span
                       className={`picker-tile-thumb${pic ? ' pic' : ''}`}
-                      style={{ width: thumbSize, height: thumbSize }}
+                      style={{ width: TILE.thumb, height: TILE.thumb }}
                     >
-                      <EntryIcon entry={entry} size={pic ? Math.round(thumbSize * 0.55) : thumbSize * 0.62} iconSet={iconSet} />
+                      <EntryIcon entry={entry} size={pic ? Math.round(TILE.thumb * 0.55) : TILE.thumb * 0.62} iconSet={iconSet} />
                       {pic && (
                         <img
                           className="picker-tile-photo"
@@ -726,7 +754,18 @@ export function PortalPicker() {
                       )}
                       {video && <span className="picker-video-badge" aria-hidden="true"><PlayIcon /></span>}
                     </span>
-                    <span className="picker-tile-name" dir="auto">{entry.name}</span>
+                    <span
+                      className="picker-tile-name"
+                      dir="auto"
+                      style={{ WebkitLineClamp: prefs.gridNameLines, fontSize: TILE.font }}
+                    >{entry.name}</span>
+                    {meta.length > 0 && (
+                      <span className="tile-meta" dir="auto">
+                        {meta.map((part, mi) => (
+                          <span className="tile-meta-line" key={mi}>{part}</span>
+                        ))}
+                      </span>
+                    )}
                   </div>
                 )
               })}
@@ -740,6 +779,11 @@ export function PortalPicker() {
             <PreviewPanel
               entry={previewEntry}
               maxKB={prefs.previewMaxKB}
+              pdfEditor={prefs.pdfEditor}
+              officeEditor={prefs.officeEditor}
+              odfEditor={prefs.odfEditor}
+              csvEditor={prefs.csvEditor}
+              theme={theme}
               onOpen={(path) => {
                 const entry = flat.find((e) => e.path === path)
                 if (entry) openEntry(entry)

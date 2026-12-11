@@ -49,11 +49,18 @@ test('move deletes the source and can be undone', async () => {
   await fs.writeFile(path.join(src, 'inner.txt'), 'content')
   await fs.mkdir(dest)
 
+  const before = await fs.stat(src)
+
   const { e, seen } = engine()
   e.start('move', [src], dest)
   assert.equal((await settle(seen)).state, 'done')
   assert.equal(await exists(src), false)
   assert.equal(await fs.readFile(path.join(dest, 'dir', 'inner.txt'), 'utf8'), 'content')
+  assert.equal(
+    (await fs.stat(path.join(dest, 'dir'))).ino,
+    before.ino,
+    'a move on one filesystem is a rename, not a copy'
+  )
 
   assert.equal(e.undoDepth(), 1)
   const u = await e.undo()
@@ -79,6 +86,57 @@ test('cancel stops the transfer and leaves no partial file', async () => {
 
   assert.equal(end.state, 'cancelled')
   assert.equal(await exists(path.join(dest, 'huge.bin')), false, 'partial copy is removed')
+})
+
+/** Jobs run on a chain; poll the engine until `pred` holds. */
+async function waitFor(pred: () => boolean, what: string): Promise<void> {
+  for (let i = 0; i < 300; i++) {
+    if (pred()) return
+    await new Promise((r) => setTimeout(r, 25))
+  }
+  throw new Error('did not reach: ' + what)
+}
+
+test('jobs added to the queue wait for «شروع صف» and then run in the order they were added', async () => {
+  const root = await tmp()
+  const a = path.join(root, 'a.txt')
+  const b = path.join(root, 'b.txt')
+  const dest = path.join(root, 'dest')
+  await fs.writeFile(a, 'a')
+  await fs.writeFile(b, 'b')
+  await fs.mkdir(dest)
+
+  const { e } = engine()
+  const first = e.start('copy', [a], dest, { hold: true })
+  e.start('copy', [b], dest, { hold: true })
+  assert.equal(first.hold, true, 'the caller is told it was only queued')
+  await new Promise((r) => setTimeout(r, 250))
+  assert.deepEqual(e.list().map((j) => j.state), ['queued', 'queued'], 'nothing starts while held')
+  assert.equal(await exists(path.join(dest, 'a.txt')), false)
+
+  e.hold(null, false)
+  await waitFor(() => e.list().every((j) => j.state === 'done'), 'the released queue drains')
+  assert.deepEqual(e.list().map((j) => j.label), ['a.txt', 'b.txt'], 'order is kept')
+  assert.ok(await exists(path.join(dest, 'a.txt')))
+  assert.ok(await exists(path.join(dest, 'b.txt')))
+})
+
+test('cancelling a waiting job removes it from the queue at once and never touches the disk', async () => {
+  const root = await tmp()
+  const src = path.join(root, 'a.txt')
+  const dest = path.join(root, 'dest')
+  await fs.writeFile(src, 'a')
+  await fs.mkdir(dest)
+
+  const { e } = engine()
+  const job = e.start('copy', [src], dest, { hold: true })
+  await new Promise((r) => setTimeout(r, 150))
+  e.cancel(job.id)
+  assert.equal(e.list()[0].state, 'cancelled', 'no pass through the chain is needed')
+
+  e.hold(null, false)
+  await new Promise((r) => setTimeout(r, 300))
+  assert.equal(await exists(path.join(dest, 'a.txt')), false)
 })
 
 test('renameMany renames and undo reverses it', async () => {

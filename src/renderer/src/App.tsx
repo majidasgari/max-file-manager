@@ -1568,7 +1568,7 @@ export default function App() {
     if (parent) go(i, parent)
   }
 
-  const runSel = async (i: number, kind: 'copy' | 'move' | 'trash' | 'delete') => {
+  const runSel = async (i: number, kind: 'copy' | 'move' | 'trash' | 'delete', toQueue = false) => {
     if (!panes) return
     const me = panes[i]
     if (!me.sel.length) {
@@ -1582,8 +1582,12 @@ export default function App() {
     }
     if (kind === 'copy' || kind === 'move') {
       const dest = tabOf(panes[1 - i])
-      await api.jobs.start(kind, me.sel, dest, transferOpts())
-      setNote(t('{op} برای {n} مورد آغاز شد', { op: t(OP_LABEL[kind]), n: fa(me.sel.length) }))
+      await api.jobs.start(kind, me.sel, dest, { ...transferOpts(), hold: toQueue })
+      setNote(
+        toQueue
+          ? t('{n} مورد به صف اضافه شد — «شروع صف» را بزن', { n: fa(me.sel.length) })
+          : t('{op} برای {n} مورد آغاز شد', { op: t(OP_LABEL[kind]), n: fa(me.sel.length) })
+      )
       setPanes((p) => p && patch(p, i, { sel: [] }))
       return
     }
@@ -2907,6 +2911,11 @@ export default function App() {
       }
       return
     }
+    // «به صف افزودن» → the same transfer, only held until the user starts the queue
+    if (id.startsWith('queue:')) {
+      void runSel(active, id.slice(6) === 'move' ? 'move' : 'copy', true)
+      return
+    }
     switch (id) {
       case 'tabRename': {
         if (tabIdx != null) {
@@ -3420,6 +3429,15 @@ export default function App() {
     const operations: MenuItem[] = [
       { id: 'copy', label: t('کپی {n} مورد به پنجرهٔ مقابل', { n }), key: 'F5', icon: <CopyIcon /> },
       { id: 'move', label: t('انتقال {n} مورد به پنجرهٔ مقابل', { n }), key: 'F6', icon: <MoveIcon /> },
+      {
+        id: 'queueAdd',
+        label: t('به صف افزودن'),
+        icon: <GaugeIcon />,
+        children: [
+          { id: 'queue:copy', label: t('کپی {n} مورد', { n }), icon: <CopyIcon /> },
+          { id: 'queue:move', label: t('انتقال {n} مورد', { n }), icon: <MoveIcon /> }
+        ]
+      },
       { id: 'batch', label: t('تغییر نام گروهی…'), icon: <RenameIcon /> },
       ...(remoteHere || !prefs.archiveEnabled
         ? []
@@ -3819,6 +3837,15 @@ export default function App() {
     const operations: MenuItem[] = [
       { id: 'copy', label: t('کپی به پنجرهٔ مقابل'), key: 'F5', icon: <CopyIcon /> },
       { id: 'move', label: t('انتقال به پنجرهٔ مقابل'), key: 'F6', icon: <MoveIcon /> },
+      {
+        id: 'queueAdd',
+        label: t('به صف افزودن'),
+        icon: <GaugeIcon />,
+        children: [
+          { id: 'queue:copy', label: t('کپی'), icon: <CopyIcon /> },
+          { id: 'queue:move', label: t('انتقال'), icon: <MoveIcon /> }
+        ]
+      },
       ...archiveItems,
       { id: 'rename', label: t('تغییر نام'), key: 'F2', icon: <RenameIcon /> },
       ...(me.sel.length > 1
@@ -5743,6 +5770,7 @@ export default function App() {
           onPause={(id) => void api.jobs.pause(id)}
           onResume={(id) => void api.jobs.resume(id)}
           onCancel={(id) => void api.jobs.cancel(id)}
+          onHoldAll={(on) => void api.jobs.hold(null, on)}
           onMinimize={() => {
             // explicit "keep going in the background": the strip takes over the progress
             setProgressMin(true)
@@ -5775,6 +5803,7 @@ export default function App() {
           onPause={(id) => void api.jobs.pause(id)}
           onResume={(id) => void api.jobs.resume(id)}
           onCancel={(id) => void api.jobs.cancel(id)}
+          onHoldAll={(on) => void api.jobs.hold(null, on)}
           onClear={() => {
             void api.jobs.clear().then(() => api.jobs.list().then(setJobs))
           }}

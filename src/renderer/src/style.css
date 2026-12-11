@@ -2144,6 +2144,19 @@ input {
   background: color-mix(in srgb, var(--c-pdf) 18%, transparent);
   color: var(--c-pdf);
 }
+/* a chip that is a button too: «شروع صف» / «توقف صف» */
+.jobs-chip.act {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  font-family: inherit;
+  cursor: pointer;
+}
+.jobs-chip.act:hover {
+  background: color-mix(in srgb, var(--accent) 22%, var(--panel-3));
+  color: var(--text);
+}
 .jobs-agg {
   display: flex;
   align-items: center;
@@ -7186,8 +7199,8 @@ html[data-rounded='0'] .app {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 7px;
-  padding: 8px 5px 6px;
+  gap: 6px;
+  padding: 8px 6px 6px;
   border: 1px solid transparent;
   border-radius: 8px;
   overflow: hidden;

@@ -52,6 +52,11 @@ export type Job = {
   overwrites: number
   /** what this job does when the destination name is taken */
   conflict: ConflictPolicy
+  /**
+   * A job added to the queue on purpose waits here until the queue is released: `queued` + `hold`
+   * is «در صف، نگه‌داشته» and the queue starts it only after «شروع صف».
+   */
+  hold?: boolean
   /** a delete job's flavour: permanent (true) or to the OS trash (false) */
   permanent?: boolean
 }
@@ -66,6 +71,8 @@ export type JobOpts = {
   newerOnly?: boolean
   /** bytes per second ceiling, 0 or missing = unlimited */
   limitBps?: number
+  /** enqueue without starting: the job waits for the queue to be released («شروع صف») */
+  hold?: boolean
 }
 
 /** What a delete job needs besides its paths. */
@@ -88,6 +95,8 @@ export type Engine = {
   remove(paths: string[], opts?: RemoveOpts): { job: Job; result: Promise<Result> }
   pause(id: string): void
   resume(id: string): void
+  /** hold/release queued jobs — `null` means every job still in the queue */
+  hold(ids: string[] | null, on: boolean): void
   cancel(id: string): void
   list(): Job[]
   /** the per-file log of one job, or null when it is unknown or already cleared */
@@ -421,7 +430,8 @@ export function createEngine(emit: (job: Job) => void, remote?: RemoteFs): Engin
       errors: [],
       skipped: 0,
       overwrites: 0,
-      conflict: 'keep'
+      conflict: 'keep',
+      hold: opts.hold === true
     }
     const ctl: Ctl = { paused: false, cancelled: false, limitBps: opts.limitBps ?? 0 }
     jobs.set(job.id, job)
@@ -432,6 +442,8 @@ export function createEngine(emit: (job: Job) => void, remote?: RemoteFs): Engin
     job.conflict = policy
 
     chained = chained.then(async () => {
+      // a held job waits here, not inside a file loop: nothing is touched until the queue is released
+      while (job.hold && !ctl.cancelled) await sleep(100)
       if (ctl.cancelled) {
         job.state = 'cancelled'
         push(job, true)
@@ -440,7 +452,7 @@ export function createEngine(emit: (job: Job) => void, remote?: RemoteFs): Engin
       job.state = 'running'
       push(job, true)
 
-      const pairs: [string, string][] = []
+      const pairs: { src: string; target: string; bytes: number; files: number }[] = []
       try {
         const remoteDest = isRemotePath(dest)
         if (remoteDest) {
@@ -472,8 +484,8 @@ export function createEngine(emit: (job: Job) => void, remote?: RemoteFs): Engin
               // overwrite (or newer with an older destination): this run replaces it on purpose
             }
           }
-          pairs.push([s, target])
           const m = await measureAny(s)
+          pairs.push({ src: s, target, bytes: m.bytes, files: m.files })
           job.bytes += m.bytes
           job.files += m.files
         }
@@ -497,11 +509,31 @@ export function createEngine(emit: (job: Job) => void, remote?: RemoteFs): Engin
 
       const movedPairs: [string, string][] = []
       try {
-        for (const [src, target] of pairs) {
+        for (const pair of pairs) {
+          const { src, target } = pair
           if (ctl.cancelled) break
           job.current = baseOf(src)
           push(job, true)
           try {
+            // A move inside one filesystem is a rename: not a byte is read, so it costs only the
+            // measurement walk above. A taken name (policies that replace) or another filesystem
+            // (EXDEV) still goes through the copy route, which reports overwrites and merges folders.
+            let renamed = false
+            if (kind === 'move' && !isRemotePath(src) && !isRemotePath(target)) {
+              if (!(await fs.lstat(target).catch(() => null))) {
+                renamed = await fs.rename(src, target).then(
+                  () => true,
+                  () => false
+                )
+              }
+            }
+            if (renamed) {
+              job.done += pair.bytes
+              job.filesDone += pair.files
+              record(job, { path: src, state: 'copied', size: pair.bytes })
+              movedPairs.push([src, target])
+              continue
+            }
             await transferTree(
               src,
               target,
@@ -586,6 +618,8 @@ export function createEngine(emit: (job: Job) => void, remote?: RemoteFs): Engin
     const result = new Promise<Result>((r) => (finish = r))
 
     chained = chained.then(async () => {
+      // same gate as a transfer: a queued delete that was held must not run behind the user's back
+      while (job.hold && !ctl.cancelled) await sleep(100)
       if (ctl.cancelled) {
         job.state = 'cancelled'
         push(job, true)
@@ -679,10 +713,27 @@ export function createEngine(emit: (job: Job) => void, remote?: RemoteFs): Engin
   function setPause(id: string, paused: boolean) {
     const ctl = ctls.get(id)
     const job = jobs.get(id)
-    if (!ctl || !job || (job.state !== 'running' && job.state !== 'paused')) return
+    if (!ctl || !job) return
+    // a job that has not started has nothing to pause: it holds its place in the queue instead
+    if (job.state === 'queued') {
+      job.hold = paused
+      push(job, true)
+      return
+    }
+    if (job.state !== 'running' && job.state !== 'paused') return
     ctl.paused = paused
     job.state = paused ? 'paused' : 'running'
     push(job, true)
+  }
+
+  /** Release or hold what is still waiting; the running job is untouched either way. */
+  function holdQueued(ids: string[] | null, on: boolean) {
+    for (const job of jobs.values()) {
+      if (job.state !== 'queued') continue
+      if (ids && !ids.includes(job.id)) continue
+      job.hold = on
+      push(job, true)
+    }
   }
 
   return {
@@ -690,9 +741,18 @@ export function createEngine(emit: (job: Job) => void, remote?: RemoteFs): Engin
     remove,
     pause: (id) => setPause(id, true),
     resume: (id) => setPause(id, false),
+    hold: holdQueued,
     cancel: (id) => {
       const ctl = ctls.get(id)
-      if (ctl) ctl.cancelled = true
+      if (!ctl) return
+      ctl.cancelled = true
+      // a job that never started leaves the queue now; a running one stops at the next chunk
+      const job = jobs.get(id)
+      if (job && job.state === 'queued') {
+        job.state = 'cancelled'
+        job.hold = false
+        push(job, true)
+      }
     },
     list: () => [...jobs.values()].map(clone),
     files: (id) => {
@@ -705,8 +765,9 @@ export function createEngine(emit: (job: Job) => void, remote?: RemoteFs): Engin
       }
     },
     clear: () => {
+      // finished only: a queued job is still in the chain, so dropping it would hide a run that happens
       for (const [id, j] of jobs)
-        if (j.state !== 'running' && j.state !== 'paused') {
+        if (j.state !== 'running' && j.state !== 'paused' && j.state !== 'queued') {
           jobs.delete(id)
           logs.delete(id)
         }

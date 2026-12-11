@@ -88,7 +88,8 @@ the UI uses (`name, path, dir, size, mtime, ext, mode, uid, gid, nlink, w, h`).
 | `labels` | – | the colour-label palette (id, name, colour) |
 | `folder_look` | `path` | colour/icon from `.mfm.json`, Dolphin `.directory` or Windows `desktop.ini` |
 | `icons` | `theme?`, `extra[]?` | icon themes, or the icon names inside one theme |
-| `jobs_list` | – | jobs with progress |
+| `jobs_list` | – | jobs with progress; `queued` + `hold: true` is a job that waits for «شروع صف» (a released one has `hold: false`) |
+| `job_hold` | `ids[]?`, `on?` | hold (`on` default true) or release the jobs that have not started; no `ids` means the whole queue |
 | `job_files` | `id` | per-file log of one transfer or delete: `copied` (rolling window with `dropped` count), `skipped` (`note: exists\|newer`) and `failed` (`note` = the error); a delete's successes are `removed` lines in the same rolling bucket |
 | `undo_depth` | – | how many transfers can still be undone |
 | `state` | – | panes, tabs, marks and preferences |
@@ -110,7 +111,7 @@ the UI uses (`name, path, dir, size, mtime, ext, mode, uid, gid, nlink, w, h`).
 | `create_file` | `dir`, `name`, `content?` | create a new file (never overwrites) |
 | `rename` | `path`, `name` | never overwrites |
 | `rename_many` | `pairs[{from,to}]` | one batch, checked as a whole |
-| `copy` / `move` | `paths[]`, `dest`, `conflict?`, `skipExisting?`, `newerOnly?`, `limitBps?` | queued as jobs; `conflict` is `keep` (default, «name (2)»), `overwrite`, `skip`, or `newer`; the two old booleans still map onto it |
+| `copy` / `move` | `paths[]`, `dest`, `conflict?`, `skipExisting?`, `newerOnly?`, `limitBps?`, `hold?` | queued as jobs; `conflict` is `keep` (default, «name (2)»), `overwrite`, `skip`, or `newer`; the two old booleans still map onto it; `hold: true` only adds it to the queue (release with `job_hold`) |
 | `trash` | `paths[]` | system trash; queued as a `delete` job (pausable, with progress and a per-file log) |
 | `delete` | `paths[]`, `confirm: true` | permanent, refuses without confirm; queued as a `delete` job like `trash` |
 | `symlink` | `target`, `link` | |

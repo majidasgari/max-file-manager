@@ -69,6 +69,7 @@ const TOOLS: McpTool[] = [
 
   // ── transfers and undo ─────────────────────────────────────────────────────
   { name: 'jobs_list', description: 'transfer jobs and progress', read: true, input: {} },
+  { name: 'job_hold', description: 'hold or release transfer jobs that have not started (ids omitted = the whole queue); a held job keeps its place and runs when released', read: false, input: { ids: 'string[]?', on: 'boolean?' } },
   { name: 'job_files', description: 'per-file log of one job (copy, move or delete): copied/removed, skipped by the filters and failed, with sizes and reasons', read: true, input: { id: 'string' } },
   { name: 'undo_depth', description: 'how many transfers can still be undone', read: true, input: {} },
 
@@ -89,8 +90,8 @@ const TOOLS: McpTool[] = [
   { name: 'create_file', description: 'create a new empty file or with text', read: false, input: { dir: 'string', name: 'string', content: 'string?' } },
   { name: 'rename', description: 'rename one file (never overwrites)', read: false, input: { path: 'string', name: 'string' } },
   { name: 'rename_many', description: 'rename many files in one batch', read: false, input: { pairs: 'object[]' } },
-  { name: 'copy', description: 'queue a copy into a local folder or remote URI (any direction); conflict is keep|overwrite|skip|newer', read: false, input: { paths: 'string[]', dest: 'string', conflict: 'string?', skipExisting: 'boolean?', newerOnly: 'boolean?', limitBps: 'number?' } },
-  { name: 'move', description: 'queue a move into a local folder or remote URI (any direction); conflict is keep|overwrite|skip|newer', read: false, input: { paths: 'string[]', dest: 'string', conflict: 'string?', skipExisting: 'boolean?', newerOnly: 'boolean?', limitBps: 'number?' } },
+  { name: 'copy', description: 'queue a copy into a local folder or remote URI (any direction); conflict is keep|overwrite|skip|newer; hold:true adds it to the queue without starting it', read: false, input: { paths: 'string[]', dest: 'string', conflict: 'string?', skipExisting: 'boolean?', newerOnly: 'boolean?', limitBps: 'number?', hold: 'boolean?' } },
+  { name: 'move', description: 'queue a move into a local folder or remote URI (any direction); conflict is keep|overwrite|skip|newer; hold:true adds it to the queue without starting it', read: false, input: { paths: 'string[]', dest: 'string', conflict: 'string?', skipExisting: 'boolean?', newerOnly: 'boolean?', limitBps: 'number?', hold: 'boolean?' } },
   { name: 'trash', description: 'send to the system trash (queued as a delete job with progress)', read: false, input: { paths: 'string[]' } },
   { name: 'delete', description: 'permanent delete, needs confirm:true (queued as a delete job with progress)', read: false, input: { paths: 'string[]', confirm: 'boolean' } },
   { name: 'symlink', description: 'create a symbolic link', read: false, input: { target: 'string', link: 'string' } },

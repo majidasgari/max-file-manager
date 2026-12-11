@@ -316,6 +316,8 @@ contextBridge.exposeInMainWorld('api', {
     pause: (id: string) => ipcRenderer.invoke('job:pause', id),
     resume: (id: string) => ipcRenderer.invoke('job:resume', id),
     cancel: (id: string) => ipcRenderer.invoke('job:cancel', id),
+    /** hold/release waiting jobs; `null` ids means the whole queue */
+    hold: (ids: string[] | null, on: boolean) => ipcRenderer.invoke('job:hold', ids, on),
     list: () => ipcRenderer.invoke('job:list'),
     files: (id: string) => ipcRenderer.invoke('job:files', id),
     clear: () => ipcRenderer.invoke('job:clear'),
