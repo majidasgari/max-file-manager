@@ -734,6 +734,21 @@ export function Preferences({
                 </div>
               )}
               {row(
+                t('آگاهی از گیت'),
+                t('شاخه و وضعیت فایل‌های مخزن روی فهرست نشان داده شود'),
+                check(prefs.gitBadges, 'gitBadges')
+              )}
+              {row(
+                t('پنهان‌کردن فایل‌های نادیده‌گرفته‌شده'),
+                t('فایل‌هایی که gitignore کنار می‌گذارد در فهرست نمی‌آیند'),
+                check(prefs.gitHideIgnored, 'gitHideIgnored')
+              )}
+              {row(
+                t('فقط فایل‌های تغییرکرده'),
+                t('پوشه‌ها همیشه در فهرست می‌مانند'),
+                check(prefs.gitOnlyChanged, 'gitOnlyChanged')
+              )}
+              {row(
                 t('گروه‌بندی پیش‌فرض'),
                 t('فهرست پوشه‌هایی که قالب خودشان را ندارند با این کلید گروه‌بندی می‌شود'),
                 seg(

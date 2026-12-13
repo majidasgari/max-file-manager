@@ -143,6 +143,8 @@ import {
 import { randomBytes } from 'node:crypto'
 import { copyFilesToClipboard, readClipboardFiles, releaseFileClipboard } from './fileclip.ts'
 import { diffFiles } from './sync.ts'
+import { gitChildren } from '../shared/git.ts'
+import { gitDiffHead, gitLog, gitStatus, relTo } from './git.ts'
 import {
   cleanEncryption,
   cleanIgnoreRules,
@@ -2233,6 +2235,32 @@ app.whenReady().then(async () => {
           : { entries: [], capped: false, error: ARCHIVE_OFF }
       case 'diff':
         return diffFiles(needAbs(args.a), needAbs(args.b))
+      // read-only git: never a fetch/pull/push and never a write to the repository
+      case 'git_status': {
+        const dir = needAbs(args.path)
+        const repo = await gitStatus(dir)
+        if (!repo) return { git: false }
+        const limit = Math.max(1, Math.min(2000, Number(args.limit ?? 300)))
+        const rel = relTo(repo.root, dir)
+        const files = Object.entries(repo.files)
+          .filter(([p]) => !rel || p.startsWith(rel + '/'))
+          .slice(0, limit)
+          .map(([p, state]) => ({ path: rel ? p.slice(rel.length + 1) : p, state }))
+        return {
+          git: true,
+          root: repo.root,
+          branch: repo.branch,
+          ahead: repo.ahead,
+          behind: repo.behind,
+          dirty: Object.keys(repo.files).length,
+          files,
+          capped: Object.keys(repo.files).length > files.length
+        }
+      }
+      case 'git_diff':
+        return gitDiffHead(needAbs(args.path))
+      case 'git_log':
+        return gitLog(needAbs(args.path), Number(args.limit ?? 20))
       case 'tags': {
         const out: Record<string, unknown> = {}
         for (const pp of absList(args.paths).slice(0, 200)) out[pp] = await readTags(pp)
@@ -3042,6 +3070,23 @@ app.whenReady().then(async () => {
     syncService.versionsRestore(syncPath(a?.repo), String(a?.secretId ?? ''), String(a?.id ?? ''))
   )
   ipcMain.handle('fs:diff', (_e, a: { a: string; b: string }) => diffFiles(a?.a ?? '', a?.b ?? ''))
+  // read-only git: the pane asks for the state of the folder it just listed, never for a whole tree
+  ipcMain.handle('git:status', async (_e, dir: string) => {
+    if (typeof dir !== 'string' || !path.isAbsolute(dir)) return null
+    const repo = await gitStatus(dir)
+    if (!repo) return null
+    return {
+      root: repo.root,
+      branch: repo.branch,
+      ahead: repo.ahead,
+      behind: repo.behind,
+      states: gitChildren(repo.files, relTo(repo.root, dir))
+    }
+  })
+  ipcMain.handle('git:diffHead', async (_e, file: string) => {
+    if (typeof file !== 'string' || !path.isAbsolute(file)) return null
+    return gitDiffHead(file)
+  })
   ipcMain.handle('fs:readText', (_e, p: string) => readTextAny(p ?? ''))
   const editablePath = (p: string): boolean => isRemotePath(p) || path.isAbsolute(p)
   ipcMain.handle('drafts:get', (_e, p: string) =>

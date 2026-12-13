@@ -551,10 +551,23 @@ export function paneEntries(pane: {
   listing: { entries: Entry[] } | null
   archive?: string | null
   archiveDir?: string
+  /** the folder's git state; the pane's two switches narrow this list for both the app and the view */
+  git?: { hideIgnored: boolean; onlyChanged: boolean; states: Record<string, string> } | null
 }): Entry[] {
   const source = pane.virtual && pane.results ? pane.results : (pane.listing?.entries ?? [])
-  if (pane.virtual?.kind !== 'archive' || !pane.archive) return source
-  return archiveChildren(source, pane.archive, pane.archiveDir ?? '')
+  const list =
+    pane.virtual?.kind !== 'archive' || !pane.archive
+      ? source
+      : archiveChildren(source, pane.archive, pane.archiveDir ?? '')
+  const g = pane.git
+  if (!g || (!g.hideIgnored && !g.onlyChanged)) return list
+  return list.filter((e) => {
+    const state = g.states[e.name]
+    if (g.hideIgnored && state === 'ignored') return false
+    // a folder carries the strongest state found inside it, so «only changed» can drop it too
+    if (g.onlyChanged && !state) return false
+    return true
+  })
 }
 
 /**

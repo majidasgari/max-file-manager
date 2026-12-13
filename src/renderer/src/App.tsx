@@ -1276,6 +1276,25 @@ export default function App() {
     }
   }
 
+  /**
+   * Read-only git state of the folder a pane is showing. It is asked for *after* the rows are on
+   * screen: a repository with a slow `git status` must never delay or block a listing.
+   */
+  const gitState = async (i: number, dir: string) => {
+    if (isRemotePath(dir) || !prefsRef.current.gitBadges) {
+      setPanes((p) => (p && p[i]?.git ? patch(p, i, { git: null }) : p))
+      return
+    }
+    const g = await api.gitStatus(dir).catch(() => null)
+    setPanes((p) => {
+      if (!p || tabOf(p[i]) !== dir) return p
+      const prefs = prefsRef.current
+      return patch(p, i, {
+        git: g ? { ...g, hideIgnored: prefs.gitHideIgnored, onlyChanged: prefs.gitOnlyChanged } : null
+      })
+    })
+  }
+
   const load = async (i: number, dir: string, quiet = false) => {
     const seq = ++loadSeq.current[i]
     if (!quiet) setPanes((p) => p && patch(p, i, { loading: true }))
@@ -1307,6 +1326,7 @@ export default function App() {
         navAnchor.current = back
         setReveal((r) => ({ pane: i, path: back, tick: r.tick + 1 }))
       }
+      void gitState(i, dir)
     } catch (e: any) {
       if (loadSeq.current[i] !== seq) return
       setPanes((p) => p && patch(p, i, { listing: null, error: String(e?.message ?? e), loading: false }))
@@ -1319,6 +1339,33 @@ export default function App() {
   useEffect(() => {
     if (path1) void load(1, path1)
   }, [path1, hidden])
+
+  // The two git filters are display switches: no new git call, just a repaint of what is known.
+  useEffect(() => {
+    setPanes(
+      (p) =>
+        p &&
+        p.map((pane) =>
+          pane.git
+            ? {
+                ...pane,
+                git: { ...pane.git, hideIgnored: prefs.gitHideIgnored, onlyChanged: prefs.gitOnlyChanged }
+              }
+            : pane
+        )
+    )
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prefs.gitHideIgnored, prefs.gitOnlyChanged])
+
+  // Turning the feature on must show up at once, not after the next navigation.
+  useEffect(() => {
+    if (!panes) return
+    panes.forEach((pane, i) => {
+      const dir = tabOf(pane)
+      if (dir) void gitState(i, dir)
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prefs.gitBadges])
 
   useEffect(() => {
     const p = panes?.[active] ? tabOf(panes[active]) : ''
@@ -3130,6 +3177,9 @@ export default function App() {
       case 'diff':
         void openDiff()
         break
+      case 'gitDiff':
+        if (path) void openGitDiff(path)
+        break
       case 'reveal':
         if (path) void api.reveal(path)
         break
@@ -3769,6 +3819,10 @@ export default function App() {
       ...(prefs.epubReader && entry && !entry.dir && isEpubName(entry.name)
         ? [{ id: 'epubRead', label: t('خواندن کتاب (EPUB)…'), icon: <DocIcon /> } as MenuItem]
         : []),
+      // only a file git already reports as changed has something to compare against HEAD
+      ...(entry && !entry.dir && !remoteHere && me.git?.states[entry.name]
+        ? [{ id: 'gitDiff', label: t('مقایسه با HEAD'), icon: <SplitIcon /> } as MenuItem]
+        : []),
       ...(extractQuick.length
         ? ([{ sep: true }, ...extractQuick, { sep: true }] as MenuItem[])
         : []),
@@ -4286,6 +4340,16 @@ export default function App() {
     const [a, b] = me.sel
     const r = await api.diffFiles(a, b)
     setDiff({ a, b, result: r })
+  }
+
+  /** One file against its committed version: the same dialog the two-file compare uses. */
+  const openGitDiff = async (file: string) => {
+    const r = await api.gitDiffHead(file)
+    if (!r) {
+      setNote(t('این فایل در گیت نیست'))
+      return
+    }
+    setDiff({ a: r.base, b: baseName(file), result: r.result })
   }
 
   /**
@@ -4954,6 +5018,8 @@ export default function App() {
     return source.filter((e) => me.sel.includes(e.path)).reduce((n, e) => n + e.size, 0)
   })()
   const running = jobs.filter((j) => j.state === 'running' || j.state === 'paused').length
+  /** the active pane's repository, shown in the footer as `branch ↑ahead ↓behind` */
+  const gitNow = panes[active].git ?? null
   const liveJobs = jobs.filter(isLiveJob)
   // dialog first (the Windows default); «پس‌زمینه» falls back to the strip for this run only
   const dialogOn = prefs.jobsDisplay === 'dialog' && liveJobs.length > 0 && !progressMin
@@ -5902,6 +5968,13 @@ export default function App() {
             <span dir="ltr">
               {progressPercent(cloudRun.progress) === null ? '…' : `${fa(progressPercent(cloudRun.progress) ?? 0)}٪`}
             </span>
+          </span>
+        )}
+        {gitNow && (
+          <span className="git-chip" dir="ltr" title={gitNow.root}>
+            {gitNow.branch}
+            {gitNow.ahead > 0 ? ` ↑${gitNow.ahead}` : ''}
+            {gitNow.behind > 0 ? ` ↓${gitNow.behind}` : ''}
           </span>
         )}
         {free != null && <span>{t('آزاد:')} {fmtSize(free, false, prefs.sizeFormat)}</span>}

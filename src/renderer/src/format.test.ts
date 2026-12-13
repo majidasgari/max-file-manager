@@ -567,6 +567,29 @@ test('paneEntries: an archive view is narrowed to the open folder', () => {
   assert.equal(paneEntries({ virtual: null, results: null, listing, archive: null }).length, 1)
 })
 
+test('paneEntries: the git switches narrow the listing but never drop folders', () => {
+  const entries: Entry[] = [
+    { name: 'dist', path: '/r/dist', dir: true, size: 0, mtime: 0, ext: '' },
+    { name: 'src', path: '/r/src', dir: true, size: 0, mtime: 0, ext: '' },
+    { name: 'a.ts', path: '/r/a.ts', dir: false, size: 1, mtime: 0, ext: 'ts' },
+    { name: 'b.ts', path: '/r/b.ts', dir: false, size: 1, mtime: 0, ext: 'ts' }
+  ]
+  const base = { virtual: null, results: null, listing: { entries }, archive: null }
+  const states = { dist: 'ignored', 'a.ts': 'modified' }
+  // off by default: the same list the folder had before git existed
+  assert.deepEqual(paneEntries({ ...base, git: null }).map((x) => x.name), ['dist', 'src', 'a.ts', 'b.ts'])
+  // hiding ignored files takes the whole ignored folder with it
+  assert.deepEqual(
+    paneEntries({ ...base, git: { hideIgnored: true, onlyChanged: false, states } }).map((x) => x.name),
+    ['src', 'a.ts', 'b.ts']
+  )
+  // «only changed» keeps a folder only when something changed inside it
+  assert.deepEqual(
+    paneEntries({ ...base, git: { hideIgnored: false, onlyChanged: true, states } }).map((x) => x.name),
+    ['dist', 'a.ts']
+  )
+})
+
 test('parsePlaylist reads local tracks and skips the rest', () => {
   const text = [
     '#EXTM3U',

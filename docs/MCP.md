@@ -74,6 +74,9 @@ the UI uses (`name, path, dir, size, mtime, ext, mode, uid, gid, nlink, w, h`).
 | `read_text` | `path` | text up to 8 MB |
 | `archive_list` | `path` | entries inside a zip/tar |
 | `diff` | `a`, `b` | line diff of two text files |
+| `git_status` | `path`, `limit?` | local repository of a folder: branch, ahead/behind, changed files (read-only) |
+| `git_diff` | `path` | one file against its committed version (read-only) |
+| `git_log` | `path`, `limit?` | recent commits that touched one file (read-only) |
 | `sync_compare` | `left`, `right`, `mode?`, `compareBy?`, `ignore[]?`, `ignoreRules[]?` | compare two local/remote trees (read-only) |
 | `sync_plan` | `left`, `right`, `mode?`, `compareBy?`, `ignore[]?`, `ignoreRules[]?`, `compress?`, `deleteExtra?`, `useRsync?`, `rsync?`, `encLeft?`, `encRight?` | rows + exact copy/delete plan, writes nothing |
 | `sync_jobs` | – | saved jobs, directions and schedules |

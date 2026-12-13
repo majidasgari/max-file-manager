@@ -212,6 +212,12 @@ export type Prefs = {
   rememberFolderView: boolean
   /** file names hidden from every listing (glob allowed); metadata files by default */
   ignoreFiles: string[]
+  /** show the git branch/status of a local repository and mark its files (default on) */
+  gitBadges: boolean
+  /** hide the files git ignores in that repository */
+  gitHideIgnored: boolean
+  /** only the changed files of a repository, folders always stay */
+  gitOnlyChanged: boolean
   /** user commands: name → shell line, `{path}` and `{dir}` are substituted */
   scripts: Record<string, string>
   // transfer filters
@@ -430,6 +436,9 @@ export const DEFAULTS: Prefs = {
   groupBy: 'none',
   rememberFolderView: true,
   ignoreFiles: DEFAULT_IGNORE_FILES,
+  gitBadges: true,
+  gitHideIgnored: false,
+  gitOnlyChanged: false,
   scripts: {},
   transferConflict: 'keep',
   speedLimitKB: 0,
@@ -848,6 +857,9 @@ export function mergePrefs(
       : 'none',
     rememberFolderView: p.rememberFolderView !== false,
     ignoreFiles: migratedIgnoreFiles(p.ignoreFiles),
+    gitBadges: p.gitBadges !== false,
+    gitHideIgnored: p.gitHideIgnored === true,
+    gitOnlyChanged: p.gitOnlyChanged === true,
     scripts: normalScripts(p.scripts),
     // the two old checkboxes fold into one policy; a stored policy wins. Read the raw object,
     // because DEFAULTS already fills transferConflict and would hide a state written before it.

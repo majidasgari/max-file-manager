@@ -222,6 +222,8 @@ contextBridge.exposeInMainWorld('api', {
     }
   },
   diffFiles: (a: string, b: string) => ipcRenderer.invoke('fs:diff', { a, b }),
+  gitStatus: (dir: string) => ipcRenderer.invoke('git:status', dir),
+  gitDiffHead: (file: string) => ipcRenderer.invoke('git:diffHead', file),
   readText: (p: string) => ipcRenderer.invoke('fs:readText', p),
   drafts: {
     get: (p: string) => ipcRenderer.invoke('drafts:get', p),

@@ -1,5 +1,6 @@
 import { t } from './i18n.ts'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { GitView } from '../../shared/git.ts'
 import { api, type Entry, type Listing } from './api'
 import { dragOutPaths, holdDragOut, keepDragPaths, pathsOf, releaseDragOut } from './drag'
 import { dropDestFor } from './drop.ts'
@@ -27,7 +28,7 @@ import {
 } from './format'
 import { PreviewPanel } from './PreviewPanel'
 import { TabStrip } from './TabStrip'
-import { ArchiveOpenIcon, CloudMark, EntryIcon, EyeIcon, EyeOffIcon, FilterIcon, LinkIcon, LockIcon, SortIcon } from './Icons'
+import { ArchiveOpenIcon, CloudMark, EntryIcon, EyeIcon, EyeOffIcon, FilterIcon, GitMark, LinkIcon, LockIcon, SortIcon } from './Icons'
 import {
   ArrowUpIcon,
   ChevronDownIcon,
@@ -92,6 +93,8 @@ export type PaneState = {
   loading: boolean
   /** the loaded folder's own format; null means «use the app defaults» */
   fmt: FolderView | null
+  /** local repository the folder sits in, with the state of its own children */
+  git?: GitView | null
 }
 
 export type SearchQuery = { query: string; content: string; regex: boolean }
@@ -1182,6 +1185,9 @@ export function Pane(props: Props) {
                             )}
                             {e.cloud && <CloudMark cloud={e.cloud} />}
                             <span dir="auto" className="trunc">{e.name}</span>
+                            {pane.git?.states[e.name] && (
+                              <GitMark state={pane.git.states[e.name]} folder={e.dir} />
+                            )}
                             {props.showSymlink && e.link && (
                               <span className="symmark" title={t('پیوند نمادین')}>
                                 <LinkIcon />
@@ -1290,6 +1296,9 @@ export function Pane(props: Props) {
                             )}
                             {e.cloud && <CloudMark cloud={e.cloud} />}
                             <span dir="auto" className="trunc">{e.name}</span>
+                            {pane.git?.states[e.name] && (
+                              <GitMark state={pane.git.states[e.name]} folder={e.dir} />
+                            )}
                             {props.showSymlink && e.link && (
                               <span className="symmark" title={t('پیوند نمادین')}>
                                 <LinkIcon />
@@ -1412,6 +1421,9 @@ export function Pane(props: Props) {
                               dir="auto"
                               style={{ WebkitLineClamp: props.nameLines, fontSize: TILE.font }}
                             >{e.name}</span>
+                            {pane.git?.states[e.name] && (
+                              <GitMark state={pane.git.states[e.name]} folder={e.dir} />
+                            )}
                             {props.showSymlink && e.link && (
                               <span className="symmark tile-link" title={t('پیوند نمادین')}>
                                 <LinkIcon />

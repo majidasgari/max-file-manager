@@ -1,4 +1,5 @@
 import type { ConflictPolicy } from '../../shared/conflict.ts'
+import type { GitPane } from '../../shared/git.ts'
 import type { PortalFilter } from '../../shared/portal-filters.ts'
 import type { ProfileDraft, RemoteProfile } from '../../shared/remote-profile.ts'
 import type {
@@ -777,6 +778,9 @@ export type Api = {
     onJobs(cb: (jobs: SyncJob[]) => void): () => void
   }
   diffFiles(a: string, b: string): Promise<DiffResult>
+  /** read-only git state of one folder: its repository, branch and the state of its own children */
+  gitStatus(dir: string): Promise<GitPane | null>
+  gitDiffHead(file: string): Promise<{ base: string; result: DiffResult } | null>
   /** cloud folders: one local folder mirrored with one folder on a WebDAV account */
   cloud: {
     list(): Promise<CloudView>

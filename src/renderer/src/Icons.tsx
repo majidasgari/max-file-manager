@@ -1,5 +1,6 @@
 import type { ReactElement, ReactNode } from 'react'
 import type { Entry } from './api'
+import { GIT_LETTER, type GitFileState } from '../../shared/git.ts'
 import { kindOf, mediaUrl, type Kind } from './format'
 import { pureIconUrl } from './pure-set'
 import { t } from './i18n.ts'
@@ -436,6 +437,34 @@ const CloudStateGlyph = ({ state, size }: { state: string; size: number }) => {
         </S>
       )
   }
+}
+
+/** Persian titles for the badge, next to the glyph that shows them. */
+const GIT_STATE_LABEL: Record<GitFileState, string> = {
+  modified: 'تغییرکرده در گیت',
+  added: 'افزوده‌شده به گیت',
+  deleted: 'حذف‌شده از گیت',
+  renamed: 'تغییرنامیافته در گیت',
+  untracked: 'ثبت‌نشده در گیت',
+  ignored: 'نادیده‌گرفته‌شده توسط گیت',
+  conflict: 'تعارض گیت'
+}
+
+/** The one-letter git mark after a name; a folder gets a dot, because what changed is inside it. */
+export const GitMark = ({ state, folder = false }: { state: GitFileState; folder?: boolean }) => {
+  if (state === 'ignored') return null
+  if (folder) {
+    return (
+      <span className={`git-mark dir ${state}`} dir="ltr" title={t('تغییرهایی درون این پوشه')}>
+        •
+      </span>
+    )
+  }
+  return (
+    <span className={`git-mark ${state}`} dir="ltr" title={t(GIT_STATE_LABEL[state])}>
+      {GIT_LETTER[state]}
+    </span>
+  )
 }
 
 export const CloudMark = ({
