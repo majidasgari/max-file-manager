@@ -927,6 +927,8 @@ export type Api = {
     copyFiles(paths: string[], cut?: boolean): Promise<'files' | 'text'>
     /** Files copied in another app (Explorer/Finder/Dolphin), empty when the clipboard holds none. */
     readFiles(): Promise<{ paths: string[]; cut: boolean }>
+    /** plain text on the clipboard, '' when it holds none */
+    readText(): Promise<string>
     writeText(text: string): Promise<boolean>
     saveImage(dir: string, name: string, data: Uint8Array): Promise<{ path: string } | { error: string }>
   }

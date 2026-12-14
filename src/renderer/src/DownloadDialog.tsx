@@ -84,6 +84,23 @@ export function DownloadDialog({
     setSaveDir(dir)
   }, [dir])
 
+  // a link copied anywhere else is how a download usually starts: show it in the field instead of
+  // making the user paste it, unless the field already has something of its own
+  useEffect(() => {
+    let live = true
+    void api.clipboard
+      .readText()
+      .then((text) => {
+        const link = String(text ?? '').trim()
+        if (!live || !/^https?:\/\/\S+$/i.test(link)) return
+        setUrl((cur) => cur || link)
+      })
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [])
+
   useEffect(() => {
     let live = true
     void api.download

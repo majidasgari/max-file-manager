@@ -289,6 +289,7 @@ contextBridge.exposeInMainWorld('api', {
     releaseFiles: () => ipcRenderer.invoke('clipboard:releaseFiles'),
     copyFiles: (paths: string[], cut = false) => ipcRenderer.invoke('clipboard:copyFiles', { paths, cut }),
     readFiles: () => ipcRenderer.invoke('clipboard:readFiles'),
+    readText: () => ipcRenderer.invoke('clipboard:readText'),
     writeText: (text: string) => ipcRenderer.invoke('clipboard:writeText', text),
     saveImage: (dir: string, name: string, data: Uint8Array) =>
       ipcRenderer.invoke('clipboard:saveImage', { dir, name, data })

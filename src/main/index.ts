@@ -377,7 +377,7 @@ if (bootPrefs.singleInstance !== false && !process.env['SMOKE_SHOT'] && !portalO
       return
     }
     if (!win || portalOnly) return
-    forceForeground(win)
+    forceForeground(win, true)
     if (target) win.webContents.send('app:open-path', target.value)
   })
 }
@@ -1022,7 +1022,7 @@ let quitting = false
 const singleInstanceEnabled = bootPrefs.singleInstance !== false
 
 function showWindow(): void {
-  forceForeground(win)
+  forceForeground(win, true)
 }
 
 /**
@@ -1030,7 +1030,7 @@ function showWindow(): void {
  * helper), so `show()+focus()` leaves the window behind. The accepted workaround is to flip
  * always-on-top on for a moment: that makes the shell raise the window, and focus sticks.
  */
-function forceForeground(w: BrowserWindow | null): void {
+function forceForeground(w: BrowserWindow | null, raise = false): void {
   if (!w || w.isDestroyed()) return
   if (w.isMinimized()) w.restore()
   w.show()
@@ -1040,8 +1040,55 @@ function forceForeground(w: BrowserWindow | null): void {
     w.moveTop()
     w.focus()
     w.setAlwaysOnTop(top)
+    // A second launch did not bring us forward, and Windows will not let a background process fix
+    // that: the right to set the foreground belongs to the instance the shell started (which is
+    // already exiting). Attaching to the foreground thread's input queue is what unlocks it.
+    if (raise && !w.isFocused()) raiseWindow(w)
   } else {
     w.focus()
+  }
+}
+
+const WIN_RAISE_SCRIPT = String.raw`
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public class MFMRaise {
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr h);
+  [DllImport("user32.dll")] public static extern IntPtr GetWindowThreadProcessId(IntPtr h, out int pid);
+  [DllImport("user32.dll")] public static extern bool AttachThreadInput(IntPtr a, IntPtr b, bool f);
+  [DllImport("kernel32.dll")] public static extern IntPtr GetCurrentThreadId();
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
+  public static void Raise(IntPtr h) {
+    IntPtr fg = GetForegroundWindow();
+    int pid; IntPtr fgThread = GetWindowThreadProcessId(fg, out pid);
+    IntPtr me = GetCurrentThreadId();
+    AttachThreadInput(me, fgThread, true);
+    ShowWindow(h, 9);
+    BringWindowToTop(h);
+    SetForegroundWindow(h);
+    AttachThreadInput(me, fgThread, false);
+  }
+}
+"@
+[MFMRaise]::Raise([IntPtr]$env:MFM_HWND)
+`
+
+/** Windows: raise our own window above whatever has the foreground, without owning the right to. */
+function raiseWindow(w: BrowserWindow): void {
+  try {
+    const handle = w.getNativeWindowHandle()
+    const hwnd = handle.length >= 8 ? handle.readBigUInt64LE(0).toString() : handle.readUInt32LE(0).toString()
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', WIN_RAISE_SCRIPT],
+      { timeout: 8000, windowsHide: true, env: { ...process.env, MFM_HWND: hwnd } },
+      () => undefined
+    )
+  } catch {
+    // the foreground call above already did what it could
   }
 }
 
@@ -1731,12 +1778,20 @@ app.whenReady().then(async () => {
   const engine = createEngine((job) => {
     if (win && !win.isDestroyed()) win.webContents.send('job:update', job)
   }, remoteFs)
+  /**
+   * Downloads go through Chromium's network stack, not Node's `fetch`: a host that answers a bare
+   * request with a cookie-setting redirect back to itself (ArvanCloud and Cloudflare do) needs a
+   * cookie jar across that hop. `fetch` has none — it loops the redirect until it gives up, and the
+   * download dies before a byte arrives.
+   */
+  const downloadFetch = ((input: Parameters<typeof net.fetch>[0], init?: Parameters<typeof net.fetch>[1]) =>
+    net.fetch(input, { ...(init ?? {}), credentials: 'include' })) as unknown as typeof fetch
   /** HTTP downloads: the app's own engine, one file over several ranges, resumable & queued */
   const downloads = createDownloads(
     (d) => {
       if (win && !win.isDestroyed()) win.webContents.send('download:update', d)
     },
-    fetch,
+    downloadFetch,
     { storePath: path.join(app.getPath('userData'), 'downloads.json') }
   )
   /**
@@ -3711,6 +3766,14 @@ app.whenReady().then(async () => {
   ipcMain.handle('clipboard:writeText', (_e, text: string) => {
     clipboard.writeText(String(text ?? ''))
     return true
+  })
+  /** Plain text on the clipboard: the download sheet offers a copied link without a paste. */
+  ipcMain.handle('clipboard:readText', () => {
+    try {
+      return clipboard.readText() ?? ''
+    } catch {
+      return ''
+    }
   })
   ipcMain.handle('clipboard:saveImage', (_e, a: { dir: string; name: string; data: Uint8Array }) =>
     clipboardImageAny(a?.dir ?? '', a?.name ?? '', a?.data ?? new Uint8Array())
