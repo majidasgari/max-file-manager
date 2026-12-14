@@ -1043,7 +1043,9 @@ function forceForeground(w: BrowserWindow | null, raise = false): void {
     // A second launch did not bring us forward, and Windows will not let a background process fix
     // that: the right to set the foreground belongs to the instance the shell started (which is
     // already exiting). Attaching to the foreground thread's input queue is what unlocks it.
-    if (raise && !w.isFocused()) raiseWindow(w)
+    // `focus()` above reports success even when the shell refused it, so this runs every time the
+    // launch came from outside rather than trusting isFocused().
+    if (raise) raiseWindow(w)
   } else {
     w.focus()
   }
@@ -1073,7 +1075,7 @@ public class MFMRaise {
   }
 }
 "@
-[MFMRaise]::Raise([IntPtr]$env:MFM_HWND)
+[MFMRaise]::Raise([IntPtr][long]$env:MFM_HWND)
 `
 
 /** Windows: raise our own window above whatever has the foreground, without owning the right to. */
@@ -1324,7 +1326,9 @@ function createWindow(): BrowserWindow {
     })
   }
   w.on('ready-to-show', () => {
-    forceForeground(w)
+    // a cold start from the shell (Chrome's «Show in folder», a double-clicked folder) has to end
+    // up in front of the app that asked for it, not just open
+    forceForeground(w, true)
     if (saved?.maximized) w.maximize()
   })
   let boundsTimer: NodeJS.Timeout | null = null
