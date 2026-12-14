@@ -296,6 +296,12 @@ if (
   app.commandLine.appendSwitch('password-store', `kwallet${kdeVersion}`)
 }
 
+if (process.platform === 'linux' && process.env['WAYLAND_DISPLAY']) {
+  const existing = app.commandLine.getSwitchValue('disable-features')
+  const extra = 'XdgFileTransferPortal,kXdgFileTransferPortal'
+  app.commandLine.appendSwitch('disable-features', existing ? `${existing},${extra}` : extra)
+}
+
 // frame/transparent are window-construction options, so the chrome choice is read before the window exists
 /**
  * One sync service for the app: saved jobs, the queue and the scheduler. It reads the jobs from the
