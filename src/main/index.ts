@@ -342,6 +342,7 @@ let chrome: Chrome = {
 let win: BrowserWindow | null = null
 
 const incoming = openTarget(process.argv, app.getAppPath() || process.cwd())
+launchTrace(`cold argv=${JSON.stringify(process.argv.slice(1))} -> ${JSON.stringify(incoming)}`)
 const firstPath = incoming?.kind === 'path' ? incoming.value : null
 const portalOnly = process.argv.includes('--portal-backend')
 
@@ -371,6 +372,7 @@ if (bootPrefs.singleInstance !== false && !process.env['SMOKE_SHOT'] && !portalO
   app.on('second-instance', (_e, argv) => {
     if (argv.includes('--portal-backend')) void portalServer.start().catch(() => undefined)
     const target = openTarget(argv, app.getAppPath() || process.cwd())
+    launchTrace(`second argv=${JSON.stringify(argv.slice(1))} -> ${JSON.stringify(target)}`)
     // a special folder (Control Panel, This PC…) belongs to Explorer: hand it back, leave this window alone
     if (target?.kind === 'shell') {
       openShellNamespace(target.value)
@@ -1025,6 +1027,25 @@ function showWindow(): void {
   forceForeground(win, true)
 }
 
+/** `drag-debug.log` (same switch as the renderer's drag debug): launch/raise traces. */
+function launchTrace(msg: string): void {
+  if (process.env.MFM_DRAG_DEBUG !== '1') {
+    try {
+      if (!existsSync(path.join(app.getPath('userData'), 'drag-debug.on'))) return
+    } catch {
+      return
+    }
+  }
+  try {
+    void fs.appendFile(
+      path.join(app.getPath('userData'), 'drag-debug.log'),
+      `${new Date().toISOString()} launch ${msg}\n`
+    )
+  } catch {
+    // tracing must never break a launch
+  }
+}
+
 /**
  * Windows refuses the foreground to a process that was started by another process (the Win+E
  * helper), so `show()+focus()` leaves the window behind. The accepted workaround is to flip
@@ -1063,6 +1084,7 @@ public class MFMRaise {
   [DllImport("user32.dll")] public static extern bool AttachThreadInput(IntPtr a, IntPtr b, bool f);
   [DllImport("kernel32.dll")] public static extern IntPtr GetCurrentThreadId();
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
+  public static IntPtr Foreground() { return GetForegroundWindow(); }
   public static void Raise(IntPtr h) {
     IntPtr fg = GetForegroundWindow();
     int pid; IntPtr fgThread = GetWindowThreadProcessId(fg, out pid);
@@ -1075,7 +1097,12 @@ public class MFMRaise {
   }
 }
 "@
-[MFMRaise]::Raise([IntPtr][long]$env:MFM_HWND)
+$target = [IntPtr][long]$env:MFM_HWND
+for ($i = 0; $i -lt 6; $i++) {
+  [MFMRaise]::Raise($target)
+  Start-Sleep -Milliseconds 250
+  if ([MFMRaise]::Foreground() -eq $target) { Write-Output "raised at attempt $i"; break }
+}
 `
 
 /** Windows: raise our own window above whatever has the foreground, without owning the right to. */
@@ -1087,7 +1114,7 @@ function raiseWindow(w: BrowserWindow): void {
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', WIN_RAISE_SCRIPT],
       { timeout: 8000, windowsHide: true, env: { ...process.env, MFM_HWND: hwnd } },
-      () => undefined
+      (err, out) => launchTrace(`raise hwnd=${hwnd} err=${err ? err.message : ''} out=${String(out ?? '').trim()}`)
     )
   } catch {
     // the foreground call above already did what it could
