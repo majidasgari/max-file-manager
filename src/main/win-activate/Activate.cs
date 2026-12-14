@@ -87,20 +87,26 @@ internal static class Activate
             else if (args[i] == "--focus") byName = args[i + 1];
         }
 
-        // ~1.8 s of tries: the launcher (the shell, the browser) can take the foreground back
-        for (int attempt = 0; attempt < 24; attempt++)
+        // Keep at it for a few seconds and only stop once we have held the foreground briefly:
+        // the app that launched us (a browser, the shell) can take it back right after we win it.
+        int stable = 0;
+        for (int attempt = 0; attempt < 60; attempt++)
         {
             if (target == IntPtr.Zero && byName != null) target = FindWindowOf(byName);
             if (target != IntPtr.Zero)
             {
-                Raise(target);
-                Thread.Sleep(80);
-                if (GetForegroundWindow() == target) return 0;
+                if (GetForegroundWindow() == target)
+                {
+                    stable++;
+                    if (stable >= 10) return 0; // ~0.8 s of uninterrupted foreground
+                }
+                else
+                {
+                    stable = 0;
+                    Raise(target);
+                }
             }
-            else
-            {
-                Thread.Sleep(80);
-            }
+            Thread.Sleep(80);
         }
         return 1;
     }
