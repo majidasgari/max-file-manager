@@ -1085,12 +1085,13 @@ public class MFMRaise {
   [DllImport("kernel32.dll")] public static extern IntPtr GetCurrentThreadId();
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
   public static IntPtr Foreground() { return GetForegroundWindow(); }
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
   public static void Raise(IntPtr h) {
     IntPtr fg = GetForegroundWindow();
     int pid; IntPtr fgThread = GetWindowThreadProcessId(fg, out pid);
     IntPtr me = GetCurrentThreadId();
     AttachThreadInput(me, fgThread, true);
-    ShowWindow(h, 9);
+    ShowWindow(h, [MFMRaise]::IsIconic(h) ? 9 : 5);
     BringWindowToTop(h);
     SetForegroundWindow(h);
     AttachThreadInput(me, fgThread, false);
@@ -1105,11 +1106,29 @@ for ($i = 0; $i -lt 6; $i++) {
 }
 `
 
+/** Where MfmActivate.exe lives: packaged next to the other helpers, in dev under out/main. */
+function activateHelper(): string {
+  const candidates = [
+    path.join(process.resourcesPath ?? '', 'MfmActivate.exe'),
+    path.join(__dirname, 'MfmActivate.exe'),
+    path.join(app.getAppPath(), 'out', 'main', 'MfmActivate.exe')
+  ]
+  return candidates.find((p) => p && existsSync(p)) ?? ''
+}
+
 /** Windows: raise our own window above whatever has the foreground, without owning the right to. */
 function raiseWindow(w: BrowserWindow): void {
   try {
     const handle = w.getNativeWindowHandle()
     const hwnd = handle.length >= 8 ? handle.readBigUInt64LE(0).toString() : handle.readUInt32LE(0).toString()
+    // the C# helper starts in tens of milliseconds; PowerShell is the fallback when csc was missing
+    const helper = activateHelper()
+    if (helper) {
+      execFile(helper, ['--hwnd', hwnd], { timeout: 8000, windowsHide: true }, (err) =>
+        launchTrace(`raise hwnd=${hwnd} via ${path.basename(helper)} err=${err ? err.message : ''}`)
+      )
+      return
+    }
     execFile(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', WIN_RAISE_SCRIPT],

@@ -55,6 +55,10 @@ win:
       to: WinEHook.exe
     - from: out/main/FastCopy.exe
       to: FastCopy.exe
+    # Raise-on-launch helper (built by scripts/build-activate.mjs): attaches to the foreground
+    # thread so a second launch from the shell can take the foreground back.
+    - from: out/main/MfmActivate.exe
+      to: MfmActivate.exe
 mac:
   target:
     - dmg
