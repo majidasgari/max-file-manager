@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { createEngine, type Job } from './jobs.ts'
+import { createEngine, orderCopyTasks, type Job } from './jobs.ts'
 
 const tmp = () => fs.mkdtemp(path.join(os.tmpdir(), 'mfm-'))
 const exists = (p: string) => fs.access(p).then(() => true, () => false)
@@ -525,4 +525,57 @@ test('verify:true finishes a real copy without a false mismatch', async () => {
   assert.deepEqual(job.errors, [])
   assert.equal(await fs.readFile(path.join(dest, 'a.txt'), 'utf8'), 'x'.repeat(300_000))
   assert.equal((await fs.readFile(path.join(dest, 'folder', 'one.bin'))).length, 150_000)
+})
+
+test('orderCopyTasks schedules big files largest-first and interleaves small files across folders', () => {
+  const big1 = { src: '/a', dest: '/d/a/big1', size: 10 * 1024 * 1024 }
+  const big2 = { src: '/b', dest: '/d/b/big2', size: 20 * 1024 * 1024 }
+  const a1 = { src: '/a1', dest: '/d/a/1', size: 100 }
+  const a2 = { src: '/a2', dest: '/d/a/2', size: 200 }
+  const b1 = { src: '/b1', dest: '/d/b/1', size: 300 }
+  const b2 = { src: '/b2', dest: '/d/b/2', size: 400 }
+  const c1 = { src: '/c1', dest: '/d/c/1', size: 500 }
+
+  const ordered = orderCopyTasks([a1, a2, big1, b1, b2, big2, c1])
+  assert.deepEqual(
+    ordered.map((t) => t.dest),
+    ['/d/b/big2', '/d/a/big1', '/d/a/1', '/d/b/1', '/d/c/1', '/d/a/2', '/d/b/2']
+  )
+})
+
+test('parallel copy preserves nested folders, empty dirs, symlinks, small and big files', async () => {
+  const root = await tmp()
+  const src = path.join(root, 'src')
+  const dest = path.join(root, 'dest')
+  await fs.mkdir(path.join(src, 'empty'), { recursive: true })
+  await fs.mkdir(path.join(src, 'sub1', 'deep'), { recursive: true })
+  await fs.mkdir(path.join(src, 'sub2'), { recursive: true })
+  await fs.mkdir(dest)
+
+  let expectedBytes = 0
+  for (let i = 0; i < 30; i++) {
+    const dir = i % 2 === 0 ? path.join(src, 'sub1', 'deep') : path.join(src, 'sub2')
+    const p = path.join(dir, `f-${i}.txt`)
+    const data = `file-${i}-content`
+    await fs.writeFile(p, data)
+    expectedBytes += Buffer.byteLength(data)
+  }
+  const bigPath = path.join(src, 'sub1', 'large.bin')
+  const bigSize = 5 * 1024 * 1024
+  await fs.writeFile(bigPath, Buffer.alloc(bigSize, 9))
+  expectedBytes += bigSize
+  await fs.symlink('f-0.txt', path.join(src, 'sub1', 'deep', 'link.txt'))
+
+  const { e, seen } = engine()
+  e.start('copy', [src], dest)
+  const job = await settle(seen)
+
+  assert.equal(job.state, 'done', `errors: ${job.errors.join('; ')}`)
+  assert.equal(job.bytes, expectedBytes + 'f-0.txt'.length)
+  assert.equal(job.done, expectedBytes)
+  assert.equal(job.filesDone, 32)
+  assert.ok(await exists(path.join(dest, 'src', 'empty')))
+  assert.equal(await fs.readlink(path.join(dest, 'src', 'sub1', 'deep', 'link.txt')), 'f-0.txt')
+  assert.equal((await fs.stat(path.join(dest, 'src', 'sub1', 'large.bin'))).size, bigSize)
+  assert.equal(await fs.readFile(path.join(dest, 'src', 'sub2', 'f-15.txt'), 'utf8'), 'file-15-content')
 })

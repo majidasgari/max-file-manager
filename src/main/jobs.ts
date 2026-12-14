@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
 import { freeName, removePermanent } from './ops.ts'
+import { runNativeCopy } from './fast-copy.ts'
 import { hashFile } from './hash.ts'
 import { conflictOf, type ConflictPolicy } from '../shared/conflict.ts'
 import { isRemotePath, remoteJoin, remoteName, remoteOriginKey } from '../shared/remote-path.ts'
@@ -118,28 +119,108 @@ export type Engine = {
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
+/** Files at or above this size are scheduled largest-first so they set the pace while small files fill gaps. */
+const BIG_FILE_BYTES = 8 * 1024 * 1024
+/** Files below this size use kernel `fs.copyFile` (`copy_file_range` / `CopyFileW`) when no rate limit or verify is active. */
+const FAST_COPY_MAX_BYTES = 4 * 1024 * 1024
+const WALK_CONCURRENCY = 8
+
+export type CopyTask = {
+  src: string
+  dest: string
+  size: number
+  isSymlink?: boolean
+  atime?: Date
+  mtime?: Date
+}
+
+/**
+ * Schedules big files largest-first, then interleaves small files round-robin across destination
+ * folders so parallel workers don't contend on the same directory lock.
+ */
+export function orderCopyTasks<T extends { dest: string; size: number }>(tasks: T[]): T[] {
+  const big: T[] = []
+  const folders: T[][] = []
+  const byDir = new Map<string, number>()
+
+  for (const t of tasks) {
+    if (t.size >= BIG_FILE_BYTES) {
+      big.push(t)
+      continue
+    }
+    const dir = path.dirname(t.dest)
+    let idx = byDir.get(dir)
+    if (idx === undefined) {
+      idx = folders.length
+      byDir.set(dir, idx)
+      folders.push([])
+    }
+    folders[idx].push(t)
+  }
+
+  big.sort((a, b) => b.size - a.size)
+
+  const out: T[] = big
+  const cursors = new Array<number>(folders.length).fill(0)
+  let remaining = true
+  while (remaining) {
+    remaining = false
+    for (let i = 0; i < folders.length; i++) {
+      const c = cursors[i]
+      if (c < folders[i].length) {
+        out.push(folders[i][c])
+        cursors[i] = c + 1
+        if (cursors[i] < folders[i].length) remaining = true
+      }
+    }
+  }
+  return out
+}
+
 async function measure(p: string): Promise<{ bytes: number; files: number }> {
   const st = await fs.lstat(p).catch(() => null)
   if (!st) return { bytes: 0, files: 1 }
   if (!st.isDirectory()) return { bytes: st.size, files: 1 }
   let bytes = 0
   let files = 0
-  const stack = [p]
-  while (stack.length) {
-    const d = stack.pop()!
-    const kids = await fs.readdir(d, { withFileTypes: true }).catch(() => [])
-    for (const k of kids) {
-      const q = path.join(d, k.name)
-      if (k.isDirectory()) stack.push(q)
-      else {
-        const s = await fs.lstat(q).catch(() => null)
-        if (s) {
-          bytes += s.size
-          files++
+  const queue = [p]
+  let idx = 0
+  let active = 0
+  let resolveDone!: () => void
+  const done = new Promise<void>((r) => (resolveDone = r))
+
+  const pump = () => {
+    while (active < WALK_CONCURRENCY && idx < queue.length) {
+      const d = queue[idx++]
+      active++
+      void (async () => {
+        try {
+          const kids = await fs.readdir(d, { withFileTypes: true }).catch(() => [])
+          const statTargets: string[] = []
+          for (const k of kids) {
+            const q = path.join(d, k.name)
+            if (k.isDirectory()) queue.push(q)
+            else statTargets.push(q)
+          }
+          if (statTargets.length) {
+            const stats = await Promise.all(statTargets.map((q) => fs.lstat(q).catch(() => null)))
+            for (const s of stats) {
+              if (s) {
+                bytes += s.size
+                files++
+              }
+            }
+          }
+        } finally {
+          active--
+          if (idx >= queue.length && active === 0) resolveDone()
+          else pump()
         }
-      }
+      })()
     }
   }
+  pump()
+  await done
   return { bytes, files }
 }
 
@@ -152,9 +233,23 @@ async function copyFile(
   ctl: Ctl,
   onBytes: (n: number) => void,
   onFile: OnFile,
-  checkExists = false
+  checkExists = false,
+  meta?: { size: number; atime: Date; mtime: Date }
 ): Promise<void> {
+  while (ctl.paused && !ctl.cancelled) await sleep(100)
+  if (ctl.cancelled) throw new Error('cancelled')
+
   const replaced = checkExists ? !!(await fs.lstat(dest).catch(() => null)) : false
+
+  // Fast kernel-to-kernel path for small/medium files when no rate limit or SHA-256 verification is requested.
+  if (!ctl.verify && !(ctl.limitBps && ctl.limitBps > 0) && meta && meta.size < FAST_COPY_MAX_BYTES) {
+    await fs.copyFile(src, dest)
+    onBytes(meta.size)
+    await fs.utimes(dest, meta.atime, meta.mtime).catch(() => {})
+    onFile({ path: src, size: meta.size, overwrote: replaced })
+    return
+  }
+
   const rs = createReadStream(src, { highWaterMark: 1 << 20 })
   const ws = createWriteStream(dest)
   // «verify» hashes the bytes as they leave the source; the copy is only done once the file on the
@@ -198,7 +293,7 @@ async function copyFile(
     ws.end(() => resolve())
     ws.on('error', reject)
   })
-  const st = await fs.stat(src).catch(() => null)
+  const st = meta ?? (await fs.stat(src).catch(() => null))
   if (st) await fs.utimes(dest, st.atime, st.mtime).catch(() => {})
   if (digest) {
     const want = digest.digest('hex')
@@ -227,14 +322,168 @@ async function copyTree(
     onFile({ path: src, size: 0 })
     return
   }
-  if (st.isDirectory()) {
-    await fs.mkdir(dest, { recursive: true })
-    for (const k of await fs.readdir(src)) {
-      await copyTree(path.join(src, k), path.join(dest, k), ctl, onBytes, onFile, checkExists)
+  if (!st.isDirectory()) {
+    if (!ctl.verify && !(ctl.limitBps && ctl.limitBps > 0) && st.size >= FAST_COPY_MAX_BYTES) {
+      const handled = await runNativeCopy(
+        [{ src, dest, size: st.size }],
+        ctl,
+        { threads: 1, checkExists },
+        onBytes,
+        onFile
+      )
+      if (handled) return
     }
+    await copyFile(src, dest, ctl, onBytes, onFile, checkExists, {
+      size: st.size,
+      atime: st.atime,
+      mtime: st.mtime
+    })
     return
   }
-  await copyFile(src, dest, ctl, onBytes, onFile, checkExists)
+
+  // 1. Walk the tree concurrently to collect directories by depth and file copy tasks.
+  const dirLevels: string[][] = [[dest]]
+  const tasks: CopyTask[] = []
+  const dirQueue: { s: string; d: string; depth: number }[] = [{ s: src, d: dest, depth: 0 }]
+  let qIdx = 0
+  let activeWalk = 0
+  let walkErr: unknown = null
+  let resolveWalk!: () => void
+  const walkDone = new Promise<void>((r) => (resolveWalk = r))
+
+  const pumpWalk = () => {
+    while (activeWalk < WALK_CONCURRENCY && qIdx < dirQueue.length && !ctl.cancelled && !walkErr) {
+      const item = dirQueue[qIdx++]
+      activeWalk++
+      void (async () => {
+        try {
+          const entries = await fs.readdir(item.s, { withFileTypes: true })
+          const nonDirs: { s: string; d: string; isSymlink: boolean }[] = []
+          for (const ent of entries) {
+            const s = path.join(item.s, ent.name)
+            const d = path.join(item.d, ent.name)
+            if (ent.isDirectory()) {
+              const nextDepth = item.depth + 1
+              while (dirLevels.length <= nextDepth) dirLevels.push([])
+              dirLevels[nextDepth].push(d)
+              dirQueue.push({ s, d, depth: nextDepth })
+            } else {
+              nonDirs.push({ s, d, isSymlink: ent.isSymbolicLink() })
+            }
+          }
+          if (nonDirs.length) {
+            const stats = await Promise.all(
+              nonDirs.map((n) => (n.isSymlink ? Promise.resolve(null) : fs.lstat(n.s)))
+            )
+            for (let i = 0; i < nonDirs.length; i++) {
+              const n = nonDirs[i]
+              const s = stats[i]
+              if (n.isSymlink || !s) {
+                tasks.push({ src: n.s, dest: n.d, size: 0, isSymlink: true })
+              } else {
+                tasks.push({
+                  src: n.s,
+                  dest: n.d,
+                  size: s.size,
+                  atime: s.atime,
+                  mtime: s.mtime
+                })
+              }
+            }
+          }
+        } catch (err) {
+          if (!walkErr) walkErr = err
+        } finally {
+          activeWalk--
+          if ((qIdx >= dirQueue.length || ctl.cancelled || walkErr) && activeWalk === 0) resolveWalk()
+          else pumpWalk()
+        }
+      })()
+    }
+    if (activeWalk === 0 && (ctl.cancelled || walkErr)) resolveWalk()
+  }
+  pumpWalk()
+  await walkDone
+  if (ctl.cancelled) throw new Error('cancelled')
+  if (walkErr) throw walkErr
+
+  // 2. Pre-create all destination directories level-by-level so copy workers never contend on mkdir.
+  await fs.mkdir(dest, { recursive: true })
+  for (let depth = 1; depth < dirLevels.length; depth++) {
+    const level = dirLevels[depth]
+    for (let i = 0; i < level.length; i += 16) {
+      if (ctl.cancelled) throw new Error('cancelled')
+      await Promise.all(level.slice(i, i + 16).map((d) => fs.mkdir(d, { recursive: true })))
+    }
+  }
+
+  if (tasks.length === 0) return
+
+  // 3. Order big files first and interleave small files across folders, then run native helper or JS pool.
+  const ordered = orderCopyTasks(tasks)
+  const concurrency =
+    ctl.limitBps && ctl.limitBps > 0
+      ? 1
+      : Math.min(ordered.length, Math.max(4, Math.min(12, os.cpus().length)))
+
+  if (!ctl.verify && !(ctl.limitBps && ctl.limitBps > 0)) {
+    const symlinks = ordered.filter((t) => t.isSymlink)
+    const files = ordered.filter((t) => !t.isSymlink)
+    const worthSpawning =
+      files.length >= 4 || files.some((f) => f.size >= FAST_COPY_MAX_BYTES)
+    if (worthSpawning) {
+      const handled = await runNativeCopy(
+        files,
+        ctl,
+        { threads: concurrency, checkExists },
+        onBytes,
+        onFile
+      )
+      if (handled) {
+        for (const s of symlinks) {
+          if (ctl.cancelled) throw new Error('cancelled')
+          await fs.symlink(await fs.readlink(s.src), s.dest)
+          onFile({ path: s.src, size: 0 })
+        }
+        return
+      }
+    }
+  }
+
+  let nextIdx = 0
+  let firstErr: unknown = null
+  const worker = async () => {
+    while (true) {
+      while (ctl.paused && !ctl.cancelled) await sleep(100)
+      if (ctl.cancelled || firstErr) return
+      const i = nextIdx++
+      if (i >= ordered.length) return
+      const t = ordered[i]
+      try {
+        if (t.isSymlink) {
+          await fs.symlink(await fs.readlink(t.src), t.dest)
+          onFile({ path: t.src, size: 0 })
+        } else {
+          await copyFile(
+            t.src,
+            t.dest,
+            ctl,
+            onBytes,
+            onFile,
+            checkExists,
+            t.atime && t.mtime ? { size: t.size, atime: t.atime, mtime: t.mtime } : undefined
+          )
+        }
+      } catch (err) {
+        if (!firstErr) firstErr = err
+        return
+      }
+    }
+  }
+
+  await Promise.all(Array.from({ length: concurrency }, () => worker()))
+  if (ctl.cancelled) throw new Error('cancelled')
+  if (firstErr) throw firstErr
 }
 
 // shortcut: cancelled transfers leave a partially filled directory (files are removed, dirs are not) and undo only covers move/rename/mkdir; upgrade when transfers get a journal.

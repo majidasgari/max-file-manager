@@ -39,6 +39,8 @@ linux:
     # has to live outside app.asar to be executable, and only the Linux desktop asks for that name
     - from: src/main/filemanager1-bridge.py
       to: filemanager1-bridge.py
+    - from: out/main/fast-copy
+      to: fast-copy
   # Keep the installed .desktop filename in sync with desktopName: Electron uses it as the
   # Wayland app_id, and StartupWMClass must match the real WM_CLASS for the launcher to
   # associate the window (otherwise the app drawer keeps spinning).
@@ -51,6 +53,8 @@ win:
     # It has to live outside app.asar to be executable, and only Windows has a use for it.
     - from: out/main/WinEHook.exe
       to: WinEHook.exe
+    - from: out/main/FastCopy.exe
+      to: FastCopy.exe
 mac:
   target:
     - dmg
