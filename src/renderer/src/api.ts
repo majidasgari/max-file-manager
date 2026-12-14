@@ -1,5 +1,5 @@
 import type { ConflictPolicy } from '../../shared/conflict.ts'
-import type { Download } from '../../shared/download.ts'
+import type { Download, DownloadConfig } from '../../shared/download.ts'
 import type { Rule, RuleStep } from '../../shared/rules.ts'
 import type { GitPane } from '../../shared/git.ts'
 import type { PortalFilter } from '../../shared/portal-filters.ts'
@@ -1070,12 +1070,20 @@ export type Api = {
     redo(): Promise<{ done: number; label: string }>
     redoDepth(): Promise<number>
   }
-  /** HTTP(S) downloads: several byte ranges of one file, resumed where they stopped */
+  /** HTTP(S) downloads: several byte ranges of one file, resumed where they stopped, queued */
   download: {
-    start(req: { url: string; dir: string; name?: string; lanes?: number }): Promise<Download>
+    start(req: { url: string; dir: string; name?: string; lanes?: number; queueOnly?: boolean }): Promise<Download>
     pause(id: string): Promise<boolean>
-    resume(id: string): Promise<Download | null>
+    resume(id: string, force?: boolean): Promise<Download | null>
+    startNow(id: string): Promise<Download | null>
     cancel(id: string): Promise<boolean>
+    move(id: string, dir: 'up' | 'down'): Promise<Download[]>
+    pauseAll(): Promise<Download[]>
+    resumeAll(): Promise<Download[]>
+    clearDone(): Promise<Download[]>
+    getConfig(): Promise<DownloadConfig>
+    setConfig(cfg: Partial<DownloadConfig>): Promise<DownloadConfig>
+    pickDir(currentDir?: string): Promise<string | null>
     list(): Promise<Download[]>
     onUpdate(cb: (d: Download) => void): () => void
   }

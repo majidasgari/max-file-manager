@@ -6261,6 +6261,7 @@ export default function App() {
             void load(active, tabOf(panes[active]))
           }}
           onNote={setNote}
+          onReveal={(folder) => go(active, folder)}
         />
       )}
 

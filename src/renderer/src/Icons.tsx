@@ -149,9 +149,14 @@ export function TypeIcon({
   )
 }
 
-export const ArrowUpIcon = () => (
-  <S>
+export const ArrowUpIcon = ({ size = 15 }: { size?: number }) => (
+  <S size={size}>
     <path d="M12 19V5M6 11l6-6 6 6" />
+  </S>
+)
+export const ArrowDownIcon = ({ size = 15 }: { size?: number }) => (
+  <S size={size}>
+    <path d="M12 5v14M6 13l6 6 6-6" />
   </S>
 )
 export const ChevronLeftIcon = ({ size = 15 }: { size?: number }) => (

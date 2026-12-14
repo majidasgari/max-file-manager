@@ -403,11 +403,19 @@ contextBridge.exposeInMainWorld('api', {
     redoDepth: () => ipcRenderer.invoke('undo:redoDepth')
   },
   download: {
-    start: (req: { url: string; dir: string; name?: string; lanes?: number }) =>
+    start: (req: { url: string; dir: string; name?: string; lanes?: number; queueOnly?: boolean }) =>
       ipcRenderer.invoke('download:start', req),
     pause: (id: string) => ipcRenderer.invoke('download:pause', id),
-    resume: (id: string) => ipcRenderer.invoke('download:resume', id),
+    resume: (id: string, force?: boolean) => ipcRenderer.invoke('download:resume', id, force),
+    startNow: (id: string) => ipcRenderer.invoke('download:startNow', id),
     cancel: (id: string) => ipcRenderer.invoke('download:cancel', id),
+    move: (id: string, dir: 'up' | 'down') => ipcRenderer.invoke('download:move', id, dir),
+    pauseAll: () => ipcRenderer.invoke('download:pauseAll'),
+    resumeAll: () => ipcRenderer.invoke('download:resumeAll'),
+    clearDone: () => ipcRenderer.invoke('download:clearDone'),
+    getConfig: () => ipcRenderer.invoke('download:getConfig'),
+    setConfig: (cfg: { maxConcurrent?: number }) => ipcRenderer.invoke('download:setConfig', cfg),
+    pickDir: (currentDir?: string) => ipcRenderer.invoke('download:pickDir', currentDir),
     list: () => ipcRenderer.invoke('download:list'),
     onUpdate: (cb: (d: unknown) => void) => {
       const fn = (_e: unknown, d: unknown) => cb(d)

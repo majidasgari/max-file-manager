@@ -4,7 +4,7 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { createDownloads, nameFromUrl, parseContentRange, type Download } from './download.ts'
+import { createDownloads, nameFromDisposition, nameFromUrl, parseContentRange, type Download } from './download.ts'
 
 const MB = 1024 * 1024
 
@@ -147,6 +147,115 @@ test('a file that already exists is never overwritten', async () => {
     assert.equal(path.basename(done.target!), 'big (2).bin')
     assert.equal(await fs.readFile(path.join(dir, 'big.bin'), 'utf8'), 'mine')
     assert.ok(done.target && started.id)
+  } finally {
+    server.close()
+    await fs.rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('Content-Disposition filename is extracted cleanly', () => {
+  assert.equal(nameFromDisposition('attachment; filename="my-report.pdf"'), 'my-report.pdf')
+  assert.equal(nameFromDisposition("attachment; filename*=UTF-8''hello%20world.zip"), 'hello world.zip')
+  assert.equal(nameFromDisposition('inline'), null)
+  assert.equal(nameFromDisposition(null), null)
+})
+
+test('queue limits concurrency and automatically starts queued items', async () => {
+  const body = Buffer.alloc(6 * MB, 3)
+  const { server, url } = await serve(body)
+  const dir = await tmp()
+  try {
+    const engine = createDownloads(() => {}, fetch, { maxConcurrent: 1 })
+    const d1 = await engine.start({ url: url + '?1', dir, name: 'one.bin' })
+    const d2 = await engine.start({ url: url + '?2', dir, name: 'two.bin' })
+    assert.equal(d1.state, 'running')
+    assert.equal(d2.state, 'queued')
+
+    const until = Date.now() + 15_000
+    while (Date.now() < until) {
+      const list = engine.list()
+      if (list.every((x) => x.state === 'done')) break
+      await new Promise((r) => setTimeout(r, 30))
+    }
+    const final = engine.list()
+    assert.equal(final.length, 2)
+    assert.ok(final.every((x) => x.state === 'done'))
+    assert.equal(engine.clearDone().length, 0)
+  } finally {
+    server.close()
+    await fs.rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('non-Range server (200 OK) downloads cleanly with resumable=false', async () => {
+  const body = Buffer.alloc(512 * 1024, 5)
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': String(body.length) })
+    res.end(body)
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const port = (server.address() as { port: number }).port
+  const dir = await tmp()
+  try {
+    const engine = createDownloads(() => {})
+    const d = await engine.start({ url: `http://127.0.0.1:${port}/stream.bin`, dir })
+    assert.equal(d.resumable, false)
+    assert.equal(d.lanes, 1)
+    const done = await waitFor(engine.list, 'done')
+    assert.ok((await fs.readFile(done.target!)).equals(body))
+  } finally {
+    server.close()
+    await fs.rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('error state can be resumed and persisted downloads survive restart', async () => {
+  const body = Buffer.alloc(4 * MB, 11)
+  let failOnce = false
+  const server = createServer((req, res) => {
+    const m = /^bytes=(\d+)-(\d+)$/.exec(String(req.headers.range ?? ''))
+    if (m) {
+      const start = Number(m[1])
+      const end = Math.min(Number(m[2]), body.length - 1)
+      if (failOnce && start === 0 && end > 0) {
+        failOnce = false
+        res.writeHead(500)
+        res.end('boom')
+        return
+      }
+      res.writeHead(206, {
+        'Content-Type': 'application/octet-stream',
+        'Content-Length': String(end - start + 1),
+        'Content-Range': `bytes ${start}-${end}/${body.length}`,
+        'Accept-Ranges': 'bytes'
+      })
+      res.end(body.subarray(start, end + 1))
+      return
+    }
+    res.writeHead(200, { 'Content-Length': String(body.length) })
+    res.end(body)
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const port = (server.address() as { port: number }).port
+  const dir = await tmp()
+  const storePath = path.join(dir, 'downloads.json')
+  try {
+    failOnce = true
+    const engine1 = createDownloads(() => {}, fetch, { storePath })
+    const d = await engine1.start({ url: `http://127.0.0.1:${port}/resumable.bin`, dir, lanes: 1 })
+    const errored = await waitFor(engine1.list, 'error')
+    assert.equal(errored.id, d.id)
+
+    // Recreate engine from storePath (simulates app restart)
+    const engine2 = createDownloads(() => {}, fetch, { storePath })
+    const restored = engine2.list().find((x) => x.id === d.id)
+    assert.ok(restored)
+    assert.equal(restored.state, 'error')
+
+    const resumed = await engine2.resume(d.id)
+    assert.ok(resumed)
+    const done = await waitFor(engine2.list, 'done')
+    assert.ok((await fs.readFile(done.target!)).equals(body))
   } finally {
     server.close()
     await fs.rm(dir, { recursive: true, force: true })

@@ -1731,10 +1731,14 @@ app.whenReady().then(async () => {
   const engine = createEngine((job) => {
     if (win && !win.isDestroyed()) win.webContents.send('job:update', job)
   }, remoteFs)
-  /** HTTP downloads: the app's own engine, one file over several ranges, resumable */
-  const downloads = createDownloads((d) => {
-    if (win && !win.isDestroyed()) win.webContents.send('download:update', d)
-  })
+  /** HTTP downloads: the app's own engine, one file over several ranges, resumable & queued */
+  const downloads = createDownloads(
+    (d) => {
+      if (win && !win.isDestroyed()) win.webContents.send('download:update', d)
+    },
+    fetch,
+    { storePath: path.join(app.getPath('userData'), 'downloads.json') }
+  )
   /**
    * Every delete — UI and MCP — goes through the job queue, so it gets a percentage, a per-file
    * log and the same pause/cancel controls as a transfer. Remote stores have no recycle bin.
@@ -3574,17 +3578,41 @@ app.whenReady().then(async () => {
   ipcMain.handle('undo:depth', () => engine.undoDepth())
   ipcMain.handle('undo:redo', () => engine.redo())
   ipcMain.handle('undo:redoDepth', () => engine.redoDepth())
-  ipcMain.handle('download:start', (_e, req: { url?: string; dir?: string; name?: string; lanes?: number }) =>
-    downloads.start({
-      url: String(req?.url ?? ''),
-      dir: String(req?.dir ?? ''),
-      name: req?.name ? String(req.name) : undefined,
-      lanes: Number(req?.lanes ?? 4)
-    })
+  ipcMain.handle(
+    'download:start',
+    (_e, req: { url?: string; dir?: string; name?: string; lanes?: number; queueOnly?: boolean }) =>
+      downloads.start({
+        url: String(req?.url ?? ''),
+        dir: String(req?.dir ?? ''),
+        name: req?.name ? String(req.name) : undefined,
+        lanes: Number(req?.lanes ?? 4),
+        queueOnly: Boolean(req?.queueOnly)
+      })
   )
   ipcMain.handle('download:pause', (_e, id: string) => downloads.pause(String(id ?? '')))
-  ipcMain.handle('download:resume', (_e, id: string) => downloads.resume(String(id ?? '')))
+  ipcMain.handle('download:resume', (_e, id: string, force?: boolean) =>
+    downloads.resume(String(id ?? ''), Boolean(force))
+  )
+  ipcMain.handle('download:startNow', (_e, id: string) => downloads.startNow(String(id ?? '')))
   ipcMain.handle('download:cancel', (_e, id: string) => downloads.cancel(String(id ?? '')))
+  ipcMain.handle('download:move', (_e, id: string, dir: 'up' | 'down') =>
+    downloads.move(String(id ?? ''), dir === 'up' ? 'up' : 'down')
+  )
+  ipcMain.handle('download:pauseAll', () => downloads.pauseAll())
+  ipcMain.handle('download:resumeAll', () => downloads.resumeAll())
+  ipcMain.handle('download:clearDone', () => downloads.clearDone())
+  ipcMain.handle('download:getConfig', () => downloads.getConfig())
+  ipcMain.handle('download:setConfig', (_e, cfg: { maxConcurrent?: number }) =>
+    downloads.setConfig({ maxConcurrent: Number(cfg?.maxConcurrent) })
+  )
+  ipcMain.handle('download:pickDir', async (_e, currentDir?: string) => {
+    const opts = {
+      properties: ['openDirectory' as const, 'createDirectory' as const],
+      defaultPath: currentDir && path.isAbsolute(currentDir) ? currentDir : undefined
+    }
+    const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
+    return r.canceled ? null : r.filePaths[0] ?? null
+  })
   ipcMain.handle('download:list', () => downloads.list())
   /** folder rules: one plan, shown before anything moves; apply runs exactly those steps */
   ipcMain.handle('rules:plan', async (_e, a: { rule?: unknown; dir?: string }) => {
