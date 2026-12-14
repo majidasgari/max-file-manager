@@ -29,7 +29,7 @@ export type Lang = 'en' | 'fa'
 export type View = 'list' | 'grid' | 'compact' | 'columns'
 export type Layout = 'dual' | 'single'
 export type DoubleClick = 'open' | 'gallery' | 'preview'
-export type ColId = 'type' | 'size' | 'date' | 'mode' | 'owner' | 'links' | 'dims' | 'rating'
+export type ColId = 'ext' | 'type' | 'size' | 'date' | 'mode' | 'owner' | 'links' | 'dims' | 'rating'
 
 /** Optional columns, in the order the user arranged them (name is always first). */
 export const colLabel = (id: string): string => {
@@ -39,6 +39,7 @@ export const colLabel = (id: string): string => {
 
 /** Persian stays the key; `colLabel` translates it at render time so a language switch applies. */
 export const COLUMNS: { id: ColId; label: string }[] = [
+  { id: 'ext', label: 'پسوند' },
   { id: 'type', label: 'نوع' },
   { id: 'size', label: 'اندازه' },
   { id: 'date', label: 'تاریخ' },
@@ -227,6 +228,8 @@ export type Prefs = {
   transferConflict: ConflictPolicy
   /** KB/s ceiling for transfers, 0 = unlimited */
   speedLimitKB: number
+  /** read every local copy back and compare its SHA-256 before calling it done */
+  transferVerify: boolean
   // file operations
   doubleClick: DoubleClick
   confirmDelete: boolean
@@ -449,6 +452,7 @@ export const DEFAULTS: Prefs = {
   scripts: {},
   transferConflict: 'keep',
   speedLimitKB: 0,
+  transferVerify: false,
   confirmDelete: true,
   trashByDefault: true,
   portalPicker: false,
@@ -495,7 +499,7 @@ export type NamedLayout = {
   toolbar?: string[]
 }
 
-const COLS = new Set(['type', 'size', 'date', 'mode', 'owner', 'links', 'dims', 'rating'])
+const COLS = new Set<string>(COLUMNS.map((c) => c.id))
 
 function normalLayouts(raw: unknown): Record<string, NamedLayout> {
   const out: Record<string, NamedLayout> = {}
@@ -885,6 +889,7 @@ export function mergePrefs(
       typeof p.speedLimitKB === 'number' && p.speedLimitKB > 0 && p.speedLimitKB < 10_000_000
         ? Math.floor(p.speedLimitKB)
         : 0,
+    transferVerify: p.transferVerify === true,
     confirmDelete: p.confirmDelete !== false,
     trashByDefault: p.trashByDefault !== false,
     portalPicker: p.portalPicker === true,

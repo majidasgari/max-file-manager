@@ -372,10 +372,12 @@ export default function App() {
   const [jobsStripOpen, setJobsStripOpen] = useState(false)
   const [indexStatus, setIndexStatus] = useState<SearchProgress | null>(null)
   const [prompt, setPrompt] = useState<{
-    kind: 'mkdir' | 'rename' | 'createFile'
+    kind: 'mkdir' | 'rename' | 'createFile' | 'member'
     value: string
     content?: string
     ext?: string
+    /** kind 'member': the member inside a zip that is being renamed */
+    member?: { archive: string; name: string }
   } | null>(null)
   const [newMenu, setNewMenu] = useState<{ x: number; y: number } | null>(null)
   const promptInputRef = useRef<HTMLInputElement>(null)
@@ -874,11 +876,8 @@ export default function App() {
         // it was a file: show its folder and select it, the way a file manager should
         const parent = dirOf(p)
         if (!parent) return
-        go(active, parent)
-        setTimeout(() => {
-          setPanes((cur) => (cur ? patch(cur, active, { sel: [p] }) : cur))
-          if (prefs.doubleClick === 'preview') setPreviewPath(p)
-        }, 350)
+        locateInPane(active, parent, p)
+        if (prefs.doubleClick === 'preview') setPreviewPath(p)
       })
   }, [openTarget, booted, panes, active, prefs.showHidden, prefs.columns, prefs.doubleClick])
 
@@ -1342,13 +1341,22 @@ export default function App() {
     if (!quiet) setPanes((p) => p && patch(p, i, { loading: true }))
     try {
       const size = prefs.pageSize
-      const listing = await api.list(
-        dir,
-        hidden,
-        prefs.columns.includes('dims'),
-        size > 0 ? { offset: 0, limit: size } : undefined
-      )
+      const dims = prefs.columns.includes('dims')
+      const paged = size > 0 ? { offset: 0, limit: size } : undefined
+      let listing = await api.list(dir, hidden, dims, paged)
       if (loadSeq.current[i] !== seq) return
+      // A locate or a Back can land on a row that sits past the first page of a paged folder;
+      // that one folder is read whole so the cursor really has a row to sit on.
+      const want = selectAfterLoad.current[i] ?? null
+      if (
+        paged &&
+        want &&
+        (listing.total ?? 0) > listing.entries.length &&
+        !listing.entries.some((e) => e.path === want)
+      ) {
+        listing = await api.list(dir, hidden, dims, undefined)
+        if (loadSeq.current[i] !== seq) return
+      }
       // A stored view is only honored while the user wants folder views remembered.
       const stored = (listing.format as FolderView | null) ?? null
       const fmt = stored ? folderFormatFor(stored, prefs.rememberFolderView) : null
@@ -1356,7 +1364,6 @@ export default function App() {
         (e) => e.forceShow || !isIgnoredName(e.name, prefs.ignoreFiles)
       )
       // the folder we came out of gets the cursor back, when it exists in this listing
-      const want = selectAfterLoad.current[i] ?? null
       if (want) delete selectAfterLoad.current[i]
       const back = want && entries.some((e) => e.path === want) ? want : null
       setPanes(
@@ -1583,7 +1590,8 @@ export default function App() {
 
   const transferOpts = () => ({
     conflict: prefs.transferConflict,
-    limitBps: prefs.speedLimitKB > 0 ? prefs.speedLimitKB * 1024 : 0
+    limitBps: prefs.speedLimitKB > 0 ? prefs.speedLimitKB * 1024 : 0,
+    verify: prefs.transferVerify
   })
 
   const reloadAll = () => {
@@ -1592,6 +1600,25 @@ export default function App() {
     void load(1, tabOf(panes[1]))
   }
   refreshRef.current = reloadAll
+
+  const locateInPane = (i: number, dir: string, selectPath: string | null) => {
+    setDrivesPageOpen(false)
+    // the folder that is already open reloads in place: `load` is what selects the row and
+    // scrolls to it (the old timer guessed when the listing would land and nothing scrolled)
+    if (panes && tabOf(panes[i]) === dir) {
+      if (!selectPath && !panes[i].virtual && !panes[i].archive) return
+      selectAfterLoad.current[i] = selectPath
+      setPanes(
+        (p) =>
+          p &&
+          patch(p, i, { filter: '', virtual: null, results: null, archive: null, archiveDir: '' })
+      )
+      void load(i, dir, true)
+      return
+    }
+    go(i, dir)
+    selectAfterLoad.current[i] = selectPath
+  }
 
   const go = (i: number, dir: string) => {
     setDrivesPageOpen(false)
@@ -1802,6 +1829,14 @@ export default function App() {
     setPrompt(null)
     if (!rawVal) return
     const me = panes[active]
+    if (kind === 'member') {
+      const member = prompt.member
+      if (!member) return
+      const slash = member.name.lastIndexOf('/')
+      const to = slash >= 0 ? `${member.name.slice(0, slash)}/${rawVal}` : rawVal
+      void editArchiveMember(active, { op: 'rename', from: member.name, to })
+      return
+    }
     if (kind === 'rename' && !me.sel[0]) {
       setNote(t('چیزی انتخاب نشده'))
       return
@@ -1887,6 +1922,34 @@ export default function App() {
         loading: false
       })
     })
+  }
+
+  /**
+   * Add, remove or rename a member inside the open zip. The archive is a different file afterwards,
+   * so it is listed again and the pane lands back in the same folder it was showing.
+   */
+  const editArchiveMember = async (
+    i: number,
+    edit:
+      | { op: 'add'; sources: string[] }
+      | { op: 'remove'; names: string[] }
+      | { op: 'rename'; from: string; to: string }
+  ) => {
+    const me = panes?.[i]
+    const archive = me?.archive
+    if (!archive || !prefs.archiveEnabled) return
+    const inner = me.archiveDir ?? ''
+    if (edit.op === 'add') {
+      setNote(t('در حال افزودن به آرشیو…'))
+    }
+    const r = await api.archiveEdit({ ...edit, archive, dir: inner })
+    if ('error' in r) {
+      setNote(r.error)
+      return
+    }
+    await openArchive(i, archive)
+    if (inner) openArchiveDir(i, inner)
+    setNote(t('آرشیو به‌روز شد ({n} مورد)', { n: fa(r.files) }))
   }
 
   /** Compress the selection into a zip; the dialog decides name, level and destination. */
@@ -2966,6 +3029,32 @@ export default function App() {
       return
     }
     if (!menu || !panes) return
+    if (id === 'archiveMemberRename' || id === 'archiveMemberRemove' || id === 'archiveAddHere') {
+      const me = panes[active]
+      const clicked = menu.path ?? ''
+      setMenu(null)
+      if (id === 'archiveAddHere') {
+        const sources = me.sel.length ? me.sel : [tabOf(me)].filter(Boolean)
+        void editArchiveMember(1 - active, { op: 'add', sources })
+        return
+      }
+      const archive = me.archive ?? ''
+      if (!archive || !clicked.startsWith(archive + '!')) return
+      const member = clicked.slice(archive.length + 1)
+      if (id === 'archiveMemberRemove') {
+        const names = (me.sel.length ? me.sel : [clicked]).map((p) =>
+          p.startsWith(archive + '!') ? p.slice(archive.length + 1) : p
+        )
+        void editArchiveMember(active, { op: 'remove', names })
+        return
+      }
+      setPrompt({
+        kind: 'member',
+        value: baseName(member),
+        member: { archive, name: member }
+      })
+      return
+    }
     if (id.startsWith('app:')) {
       const appId = id.slice(4)
       const target = menu.path ?? tabOf(panes[active])
@@ -3300,8 +3389,7 @@ export default function App() {
         if (path) {
           void api.apps.shortcutTarget(path).then((target) => {
             // an unreadable target (a Store-app alias) still lands on the shortcut's own folder
-            selectAfterLoad.current[active] = target || null
-            go(active, dirOf(target || path))
+            locateInPane(active, dirOf(target || path), target || null)
           })
         }
         break
@@ -3876,6 +3964,29 @@ export default function App() {
           ]
         : []
 
+    // Inside a zip a member can be renamed or taken out; the archive is rewritten and the old file
+    // kept as `.mfm-backup`, which is what makes these rows safe to offer here.
+    const inArchive = !!me.archive && !!entry && prefs.archiveEnabled
+    const archiveEditRows: MenuItem[] = inArchive
+      ? [
+          { id: 'archiveMemberRename', label: t('تغییر نام در آرشیو…'), icon: <RenameIcon /> },
+          { id: 'archiveMemberRemove', label: t('حذف از آرشیو'), icon: <TrashIcon /> }
+        ]
+      : []
+    // The opposite pane is browsing a zip: that is the one place «add to archive» can land, and it
+    // is the mirror of «extract to the other pane».
+    const otherZip = panes?.[1 - active]?.archive ?? ''
+    const addToArchiveRow: MenuItem[] =
+      !me.archive && !remoteHere && entry && otherZip && prefs.archiveEnabled
+        ? [
+            {
+              id: 'archiveAddHere',
+              label: t('افزودن به آرشیو {name}', { name: baseName(otherZip) }),
+              icon: <ArchiveOpenIcon />
+            }
+          ]
+        : []
+
     const entryMenu: MenuItem[] = [
       {
         id: 'open',
@@ -3934,6 +4045,8 @@ export default function App() {
       ...(extractQuick.length
         ? ([{ sep: true }, ...extractQuick, { sep: true }] as MenuItem[])
         : []),
+      ...(archiveEditRows.length ? ([...archiveEditRows, { sep: true }] as MenuItem[]) : []),
+      ...(addToArchiveRow.length ? ([...addToArchiveRow, { sep: true }] as MenuItem[]) : []),
       ...(musicSel.length
         ? [
             {
@@ -6178,16 +6291,7 @@ export default function App() {
           onReveal={(hit) => {
             setSearchOpen(false)
             const dir = hit.dir ? hit.path : dirOf(hit.path)
-            go(active, dir)
-            setTimeout(() => {
-              setPanes((p) =>
-                p
-                  ? patch(p, active, {
-                      sel: hit.dir ? [] : [hit.path]
-                    })
-                  : p
-              )
-            }, 350)
+            locateInPane(active, dir, hit.dir ? null : hit.path)
           }}
           onOpen={(hit) => {
             setSearchOpen(false)
@@ -6727,9 +6831,17 @@ export default function App() {
               sub={
                 prompt.kind === 'rename'
                   ? baseName(panes?.[active]?.sel[0] ?? '') || undefined
-                  : curPath
+                  : prompt.kind === 'member'
+                    ? (prompt.member?.name ?? undefined)
+                    : curPath
               }
-              subTitle={prompt.kind === 'rename' ? (panes?.[active]?.sel[0] ?? '') : curPath}
+              subTitle={
+                prompt.kind === 'rename'
+                  ? (panes?.[active]?.sel[0] ?? '')
+                  : prompt.kind === 'member'
+                    ? (prompt.member?.archive ?? '')
+                    : curPath
+              }
             />
             <input
               ref={promptInputRef}

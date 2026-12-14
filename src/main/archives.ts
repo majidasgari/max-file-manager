@@ -12,10 +12,12 @@
  */
 import { createWriteStream, promises as fs } from 'node:fs'
 import { Transform } from 'node:stream'
+import os from 'node:os'
 import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { pipeline } from 'node:stream/promises'
 import { freeName } from './ops.ts'
+import { freeMemberName, memberNameOk, memberRemoved } from '../shared/archive-edit.ts'
 import type { Entry } from './types.ts'
 import type { ConflictPolicy } from '../shared/conflict.ts'
 import { isConflictPolicy } from '../shared/conflict.ts'
@@ -752,6 +754,168 @@ export async function extract(opts: ExtractArchiveOpts): Promise<ExtractResult> 
   } catch (e: any) {
     errors.push(String(e?.message ?? e))
     return result()
+  }
+}
+
+/** ── editing inside a zip ────────────────────────────────────────────────── */
+
+export type ArchiveEdit =
+  | { op: 'add'; archive: string; sources: string[]; dir?: string; password?: string }
+  | { op: 'remove'; archive: string; names: string[]; password?: string }
+  | { op: 'rename'; archive: string; from: string; to: string; password?: string }
+
+/**
+ * Rewriting an archive unpacks and repacks it, so the work is twice its size. Past this cap that is
+ * a mistake rather than an edit, and the answer is to extract, edit the folder and make a new one.
+ */
+export const ARCHIVE_EDIT_CAP = 2 * 1024 * 1024 * 1024
+
+/**
+ * Adds, removes or renames members inside a ZIP by rewriting it: extract to a temp folder, change
+ * that folder, write a new archive beside the old one and only then swap them (the old file stays
+ * as `<name>.zip.mfm-backup`). A failure anywhere leaves the archive exactly as it was.
+ *
+ * Only ZIP: 7z/RAR/ISO are read through 7-Zip and tar has no random-access rewrite here.
+ */
+export async function editArchive(
+  edit: ArchiveEdit
+): Promise<{ files: number; bytes: number } | { error: string }> {
+  const archive = String(edit?.archive ?? '')
+  let tmpDir = ''
+  let newZip = ''
+  try {
+    if (!path.isAbsolute(archive)) return { error: 'مسیر نامعتبر است' }
+    if (archiveKind(archive) !== 'zip') return { error: 'ویرایش فقط برای zip است' }
+    const st = await fs.stat(archive).catch(() => null)
+    if (!st?.isFile()) return { error: 'آرشیو پیدا نشد' }
+    const listing = await listArchive(archive)
+    if (listing.error) return { error: listing.error }
+    const members = listing.entries.map((e) => e.name)
+    const taken = new Set(members)
+    const unpacked = listing.entries.reduce((a, e) => a + (e.dir ? 0 : e.size || 0), 0)
+    if (unpacked > ARCHIVE_EDIT_CAP) return { error: 'این آرشیو برای ویرایش بزرگ است (بیش از ۲ گیگابایت)' }
+    if (listing.encrypted && !edit.password) {
+      return { error: 'این آرشیو رمزدار است؛ برای ویرایش رمز لازم است' }
+    }
+
+    // what the edit means, before touching the disk
+    const removed: string[] = []
+    let rename: { from: string; to: string } | null = null
+    let added: ZipWriteEntry[] = []
+    if (edit.op === 'remove') {
+      for (const raw of edit.names ?? []) {
+        const name = String(raw ?? '').replace(/\/+$/, '')
+        if (!memberNameOk(name) || !members.some((m) => memberRemoved(m, [name]))) {
+          return { error: `چنین عضوی در آرشیو نیست: ${raw}` }
+        }
+        removed.push(name)
+      }
+      if (edit.names.length >= members.length) return { error: 'همهٔ اعضا انتخاب شده‌اند' }
+    } else if (edit.op === 'rename') {
+      const from = String(edit.from ?? '').replace(/\/+$/, '')
+      const to = String(edit.to ?? '').replace(/\/+$/, '')
+      if (!memberNameOk(to)) return { error: 'نام تازه معتبر نیست' }
+      if (!members.some((m) => m === from || m.startsWith(from + '/'))) {
+        return { error: `چنین عضوی در آرشیو نیست: ${edit.from}` }
+      }
+      if (to === from) return { files: 0, bytes: 0 }
+      const clash = members.some((m) => m === to || m.startsWith(to + '/'))
+      if (clash) return { error: `نام مقصد در آرشیو هست: ${to}` }
+      rename = { from, to }
+    } else if (edit.op === 'add') {
+      const dir = String(edit.dir ?? '').replace(/^\/+|\/+$/g, '')
+      if (dir && !memberNameOk(dir)) return { error: 'پوشهٔ مقصد معتبر نیست' }
+      const sources = (edit.sources ?? []).filter((s) => typeof s === 'string' && path.isAbsolute(s))
+      if (!sources.length || sources.length !== edit.sources.length) return { error: 'چیزی برای افزودن نیست' }
+      const { entries } = await collectSafe(sources)
+      // one rename per source root, so a renamed folder still carries its children
+      const roots = new Map<string, string>()
+      added = entries.map((e) => {
+        const [root, ...tail] = e.name.split('/')
+        if (!roots.has(root)) {
+          const final = freeMemberName(dir ? `${dir}/${root}` : root, taken)
+          taken.add(final)
+          roots.set(root, final)
+        }
+        return {
+          name: [roots.get(root)!, ...tail].join('/'),
+          abs: e.abs,
+          dir: e.dir,
+          symlink: e.symlink,
+          mtime: e.mtime,
+          mode: e.mode,
+          size: e.size
+        }
+      })
+      if (!added.length) return { error: 'چیزی برای افزودن نیست' }
+    } else {
+      return { error: 'عملیات ناشناخته' }
+    }
+
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mfm-edit-'))
+    const ex = await extract({
+      archive,
+      dest: tmpDir,
+      password: edit.password,
+      conflict: 'overwrite',
+      symlinks: true,
+      preserveTimes: true,
+      preserveMode: true
+    })
+    if (ex.errors.length) return { error: ex.errors[0] }
+
+    for (const name of removed) await fs.rm(path.join(tmpDir, name), { recursive: true, force: true })
+    if (rename) {
+      const from = path.join(tmpDir, rename.from)
+      const to = path.join(tmpDir, rename.to)
+      await fs.mkdir(path.dirname(to), { recursive: true })
+      await fs.rename(from, to)
+    }
+
+    const { entries } = await collectSafe((await fs.readdir(tmpDir)).map((n) => path.join(tmpDir, n)))
+    const all: ZipWriteEntry[] = [
+      ...entries.map((e) => ({
+        name: e.name,
+        abs: e.abs,
+        dir: e.dir,
+        symlink: e.symlink,
+        mtime: e.mtime,
+        mode: e.mode,
+        size: e.size
+      })),
+      ...added
+    ]
+    const unsafe = all.find((e) => !memberNameOk(e.name))
+    if (unsafe) return { error: `نام نامعتبر داخل آرشیو: ${unsafe.name}` }
+
+    newZip = path.join(
+      path.dirname(archive),
+      `.${path.basename(archive)}.${randomBytes(4).toString('hex')}.mfm-tmp`
+    )
+    const made = await writeZip(newZip, all, {
+      level: 6,
+      method: 'auto',
+      password: edit.password || undefined,
+      encryption: 'aes256'
+    })
+
+    // the swap: the old file becomes the backup, the new one takes its name
+    const backup = `${archive}.mfm-backup`
+    await fs.rm(backup, { force: true })
+    await fs.rename(archive, backup)
+    try {
+      await fs.rename(newZip, archive)
+      newZip = ''
+    } catch (e) {
+      await fs.rename(backup, archive).catch(() => undefined)
+      throw e
+    }
+    return { files: made.files, bytes: made.bytes }
+  } catch (e: any) {
+    return { error: String(e?.message ?? e) }
+  } finally {
+    if (newZip) await fs.rm(newZip, { force: true }).catch(() => undefined)
+    if (tmpDir) await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => undefined)
   }
 }
 

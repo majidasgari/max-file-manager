@@ -602,8 +602,17 @@ export function Pane(props: Props) {
     )
   }
 
+  /** With the extension column on, the name gives its extension up to that column. */
+  const shownName = (e: Entry): string =>
+    view === 'list' && props.columns.includes('ext') && !e.dir && e.ext
+      ? e.name.slice(0, -(e.ext.length + 1))
+      : e.name
+
   const cell = (id: ColId, e: Entry): string => {
     switch (id) {
+      case 'ext':
+        // only when the column is on: the name keeps its extension otherwise (see `shownName`)
+        return e.dir ? '' : e.ext
       case 'type':
         return e.group ? groupLabel(e) : typeLabel(e)
       case 'size':
@@ -626,6 +635,7 @@ export function Pane(props: Props) {
   }
 
   const COL_META: Record<ColId, { label: string; width: number; sort?: SortKey; end?: boolean }> = {
+    ext: { label: t('پسوند'), width: 64, sort: 'ext', end: true },
     type: { label: t('نوع'), width: 88, sort: 'ext' },
     size: { label: t('اندازه'), width: 94, sort: 'size', end: true },
     date: { label: t('تاریخ'), width: 120, sort: 'mtime' },
@@ -698,8 +708,9 @@ export function Pane(props: Props) {
     }
 
     // Linux (KDE & Wayland/X11):
-    // HTML5 dataTransfer carries text/uri-list for Wayland compositors (translates to File in browsers),
-    // while api.dragOut invokes wc.startDrag for desktop apps.
+    // HTML5 dataTransfer carries text/uri-list for Wayland compositors,
+    // while api.dragOut invokes wc.startDrag so Electron/browser apps receive `text/uri-list`
+    // and desktop apps (with XdgFileTransferPortal disabled) receive `text/uri-list` / `text/x-moz-url`.
     ev.dataTransfer.setData('application/x-mfm', JSON.stringify(paths))
     ev.dataTransfer.setData('text/uri-list', paths.map(fileUri).join('\r\n'))
     ev.dataTransfer.setData('text/plain', paths.join('\n'))
@@ -1264,7 +1275,7 @@ export function Pane(props: Props) {
                               </span>
                             )}
                             {e.cloud && <CloudMark cloud={e.cloud} />}
-                            <span dir="auto" className="trunc">{e.name}</span>
+                            <span dir="auto" className="trunc">{shownName(e)}</span>
                             {pane.git?.states[e.name] && (
                               <GitMark state={pane.git.states[e.name]} folder={e.dir} />
                             )}

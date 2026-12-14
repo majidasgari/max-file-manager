@@ -114,7 +114,7 @@ the UI uses (`name, path, dir, size, mtime, ext, mode, uid, gid, nlink, w, h`).
 | `create_file` | `dir`, `name`, `content?` | create a new file (never overwrites) |
 | `rename` | `path`, `name` | never overwrites |
 | `rename_many` | `pairs[{from,to}]` | one batch, checked as a whole |
-| `copy` / `move` | `paths[]`, `dest`, `conflict?`, `skipExisting?`, `newerOnly?`, `limitBps?`, `hold?` | queued as jobs; `conflict` is `keep` (default, «name (2)»), `overwrite`, `skip`, or `newer`; the two old booleans still map onto it; `hold: true` only adds it to the queue (release with `job_hold`) |
+| `copy` / `move` | `paths[]`, `dest`, `conflict?`, `skipExisting?`, `newerOnly?`, `limitBps?`, `verify?`, `hold?` | queued as jobs; `conflict` is `keep` (default, «name (2)»), `overwrite`, `skip`, or `newer`; the two old booleans still map onto it; `hold: true` only adds it to the queue (release with `job_hold`) |
 | `trash` | `paths[]` | system trash; queued as a `delete` job (pausable, with progress and a per-file log) |
 | `delete` | `paths[]`, `confirm: true` | permanent, refuses without confirm; queued as a `delete` job like `trash` |
 | `symlink` | `target`, `link` | |
@@ -122,6 +122,7 @@ the UI uses (`name, path, dir, size, mtime, ext, mode, uid, gid, nlink, w, h`).
 | `chmod` | `path`, `mode` | `0..0o7777` |
 | `extract` | `archive`, `dest`, `names[]?`, `password?`, `conflict?`, `subfolder?`, `symlinks?` | conflict: `keep` (default), `overwrite`, `skip`, `newer` |
 | `create_zip` | `dir`, `name`, `sources[]`, `format?`, `level?`, `method?`, `password?`, `encryption?`, `comment?` | streamed; zip levels 0–9, AES-256/192/128 or ZipCrypto |
+| `archive_edit` | `op`, `archive`, `sources[]?`, `dir?`, `names[]?`, `from?`, `to?`, `password?` | edits inside a **zip**: `add` (files/folders into `dir`), `remove` (`names[]`), `rename` (`from` → `to`); the archive is rewritten and the old file kept as `<name>.zip.mfm-backup`, up to 2 GB unpacked, encrypted archives need the password |
 | `archive_verify` | `archive`, `password?`, `names[]?` | read-only CRC/HMAC check |
 | `tags_write` | `path?` \| `paths?[]`, `fields`, `cover?`, `coverFromFolder?` | merges ID3v2 into mp3 files, keeping unknown frames; an empty string clears a frame; `cover` is an absolute image path, `""`/`null` clears it, undefined leaves it alone; `coverFromFolder: true` embeds the folder's cover/folder/album/artwork image. Returns `{done, errors[]}` |
 | `tags_number` | `paths[]`, `start?` | sequential track numbers in the given order (`TRCK`), returns `{done, errors[]}` |

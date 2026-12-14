@@ -646,6 +646,17 @@ export type Api = {
   archive(p: string): Promise<ArchiveListing>
   /** inside an archive, «open» unpacks just this member and returns the real file to show */
   archiveExtractOne(archive: string, name: string): Promise<{ path: string } | { error: string }>
+  /** add, remove or rename a member inside a zip; the archive is rewritten and the old one kept as `.mfm-backup` */
+  archiveEdit(a: {
+    op: 'add' | 'remove' | 'rename'
+    archive: string
+    sources?: string[]
+    dir?: string
+    names?: string[]
+    from?: string
+    to?: string
+    password?: string
+  }): Promise<{ files: number; bytes: number } | { error: string }>
   registerHotkey(accel: string): Promise<{ ok: boolean; accel: string }>
   /** a second global shortcut, kept apart from the Win+E hotkey: the Alt+Space launcher */
   registerLauncher(accel: string): Promise<{ ok: boolean; accel: string }>
@@ -970,6 +981,8 @@ export type Api = {
         skipExisting?: boolean
         newerOnly?: boolean
         limitBps?: number
+        /** read every local copy back and compare its SHA-256 with the source */
+        verify?: boolean
         /** enqueue only: the job waits for «شروع صف» */
         hold?: boolean
       }

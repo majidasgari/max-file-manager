@@ -63,6 +63,7 @@ contextBridge.exposeInMainWorld('api', {
   archive: (p: string) => ipcRenderer.invoke('fs:archive', p),
   archiveExtractOne: (archive: string, name: string) =>
     ipcRenderer.invoke('fs:archiveExtractOne', { archive, name }),
+  archiveEdit: (a: Record<string, unknown>) => ipcRenderer.invoke('fs:archiveEdit', a),
   registerHotkey: (accel: string) => ipcRenderer.invoke('hotkey:register', accel),
   registerLauncher: (accel: string) => ipcRenderer.invoke('launcher:register', accel),
   registerQuickLook: (accel: string) => ipcRenderer.invoke('quicklook:register', accel),

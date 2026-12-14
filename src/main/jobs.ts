@@ -1,7 +1,9 @@
 import { createReadStream, createWriteStream, promises as fs } from 'node:fs'
+import { createHash } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
 import { freeName, removePermanent } from './ops.ts'
+import { hashFile } from './hash.ts'
 import { conflictOf, type ConflictPolicy } from '../shared/conflict.ts'
 import { isRemotePath, remoteJoin, remoteName, remoteOriginKey } from '../shared/remote-path.ts'
 import type { RemoteControl, RemoteFs } from './remote-core.ts'
@@ -71,6 +73,8 @@ export type JobOpts = {
   newerOnly?: boolean
   /** bytes per second ceiling, 0 or missing = unlimited */
   limitBps?: number
+  /** read every copy back and compare its SHA-256 with the source before calling it done */
+  verify?: boolean
   /** enqueue without starting: the job waits for the queue to be released («شروع صف») */
   hold?: boolean
 }
@@ -83,7 +87,7 @@ export type RemoveOpts = {
   trash?: (p: string) => Promise<void>
 }
 
-type Ctl = { paused: boolean; cancelled: boolean; limitBps?: number }
+type Ctl = { paused: boolean; cancelled: boolean; limitBps?: number; verify?: boolean }
 type UndoRec = { label: string; pairs: [string, string][]; inverse: 'rename' | 'rmdir' | 'unlink' }
 
 export type Engine = {
@@ -153,6 +157,9 @@ async function copyFile(
   const replaced = checkExists ? !!(await fs.lstat(dest).catch(() => null)) : false
   const rs = createReadStream(src, { highWaterMark: 1 << 20 })
   const ws = createWriteStream(dest)
+  // «verify» hashes the bytes as they leave the source; the copy is only done once the file on the
+  // other end hashes to the same value.
+  const digest = ctl.verify ? createHash('sha256') : null
   let aborted = false
   let sent = 0
   const startedAt = Date.now()
@@ -169,6 +176,7 @@ async function copyFile(
       }
       const buf = chunk as Buffer
       if (!ws.write(buf)) await new Promise<void>((r) => ws.once('drain', () => r()))
+      digest?.update(buf)
       onBytes(buf.length)
       // shortcut: pacing is a sleep after each chunk, so the rate is a rough average, fine for a UI limit
       if (ctl.limitBps && ctl.limitBps > 0) {
@@ -192,6 +200,15 @@ async function copyFile(
   })
   const st = await fs.stat(src).catch(() => null)
   if (st) await fs.utimes(dest, st.atime, st.mtime).catch(() => {})
+  if (digest) {
+    const want = digest.digest('hex')
+    const got = await hashFile(dest)
+    if (got !== want) {
+      // a copy that does not read back identical is not a copy: leaving it there would look like one
+      await fs.unlink(dest).catch(() => {})
+      throw new Error(`تأیید کپی نشد: ${path.basename(src)}`)
+    }
+  }
   onFile({ path: src, size: st?.size ?? 0, overwrote: replaced })
 }
 
@@ -461,7 +478,12 @@ export function createEngine(emit: (job: Job) => void, remote?: RemoteFs): Engin
       conflict: 'keep',
       hold: opts.hold === true
     }
-    const ctl: Ctl = { paused: false, cancelled: false, limitBps: opts.limitBps ?? 0 }
+    const ctl: Ctl = {
+      paused: false,
+      cancelled: false,
+      limitBps: opts.limitBps ?? 0,
+      verify: opts.verify === true
+    }
     jobs.set(job.id, job)
     ctls.set(job.id, ctl)
     push(job, true)

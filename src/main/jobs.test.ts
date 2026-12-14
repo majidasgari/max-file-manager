@@ -505,3 +505,24 @@ test('the legacy skipExisting/newerOnly flags still pick a policy', async () => 
   assert.equal(await fs.readFile(path.join(dest, 'x.txt'), 'utf8'), 'old')
   assert.equal(done.skipped, 1)
 })
+
+test('verify:true finishes a real copy without a false mismatch', async () => {
+  const root = await tmp()
+  const src = path.join(root, 'a.txt')
+  const dir = path.join(root, 'folder')
+  const dest = path.join(root, 'dest')
+  await fs.writeFile(src, 'x'.repeat(300_000))
+  await fs.mkdir(dir)
+  await fs.writeFile(path.join(dir, 'one.bin'), Buffer.alloc(150_000, 3))
+  await fs.writeFile(path.join(dir, 'two.bin'), Buffer.alloc(150_000, 4))
+  await fs.mkdir(dest)
+
+  const { e, seen } = engine()
+  e.start('copy', [src, dir], dest, { verify: true })
+  const job = await settle(seen)
+
+  assert.equal(job.state, 'done', `errors: ${job.errors.join('; ')}`)
+  assert.deepEqual(job.errors, [])
+  assert.equal(await fs.readFile(path.join(dest, 'a.txt'), 'utf8'), 'x'.repeat(300_000))
+  assert.equal((await fs.readFile(path.join(dest, 'folder', 'one.bin'))).length, 150_000)
+})

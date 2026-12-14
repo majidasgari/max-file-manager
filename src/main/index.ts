@@ -31,6 +31,7 @@ import { createHash } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 import {
   createArchive,
+  editArchive,
   extract,
   isArchiveEncryption,
   isArchiveFormat,
@@ -2010,6 +2011,55 @@ app.whenReady().then(async () => {
       }
     }
   )
+  /** Add, remove or rename a member inside a zip by rewriting the archive (backup beside it). */
+  ipcMain.handle(
+    'fs:archiveEdit',
+    (
+      _e,
+      a: {
+        op?: string
+        archive?: string
+        names?: string[]
+        sources?: string[]
+        dir?: string
+        from?: string
+        to?: string
+        password?: string
+      }
+    ) => {
+      if (!archiveFeatureOn()) return { error: ARCHIVE_OFF }
+      if (!path.isAbsolute(a?.archive ?? '')) return { error: 'مسیر نامعتبر است' }
+      const password = typeof a?.password === 'string' ? a.password.slice(0, 1024) : undefined
+      const archive = a!.archive!
+      const strings = (v: unknown): string[] =>
+        Array.isArray(v) ? v.filter((n): n is string => typeof n === 'string') : []
+      if (a?.op === 'remove') {
+        if (!strings(a.names).length) return { error: 'چیزی انتخاب نشده' }
+        return editArchive({ op: 'remove', archive, names: strings(a.names), password })
+      }
+      if (a?.op === 'rename') {
+        return editArchive({
+          op: 'rename',
+          archive,
+          from: String(a.from ?? ''),
+          to: String(a.to ?? ''),
+          password
+        })
+      }
+      if (a?.op === 'add') {
+        const sources = strings(a.sources).filter((s) => path.isAbsolute(s))
+        if (!sources.length) return { error: 'چیزی برای افزودن نیست' }
+        return editArchive({
+          op: 'add',
+          archive,
+          sources,
+          dir: typeof a.dir === 'string' ? a.dir : '',
+          password
+        })
+      }
+      return { error: 'عملیات ناشناخته' }
+    }
+  )
   ipcMain.handle('fs:archiveVerify', (_e, a: { archive?: string; password?: string; names?: string[] }) =>
     !archiveFeatureOn()
       ? { ok: false, checked: 0, errors: [ARCHIVE_OFF] }
@@ -2530,6 +2580,7 @@ app.whenReady().then(async () => {
             newerOnly: !!args.newerOnly
           }),
           limitBps: Number(args.limitBps ?? 0) || 0,
+          verify: args.verify === true,
           hold: args.hold === true
         }
         return engine.start(tool === 'copy' ? 'copy' : 'move', files, dest, opts)
@@ -2569,6 +2620,38 @@ app.whenReady().then(async () => {
           smart: args.smart === true,
           symlinks: args.symlinks === true
         })
+      case 'archive_edit':
+        if (!archiveFeatureOn()) return { error: ARCHIVE_OFF }
+        if (args.op === 'remove') {
+          return editArchive({
+            op: 'remove',
+            archive: needAbs(args.archive),
+            names: Array.isArray(args.names) ? args.names.filter((n): n is string => typeof n === 'string') : [],
+            password: typeof args.password === 'string' ? args.password : undefined
+          })
+        }
+        if (args.op === 'rename') {
+          return editArchive({
+            op: 'rename',
+            archive: needAbs(args.archive),
+            from: String(args.from ?? ''),
+            to: String(args.to ?? ''),
+            password: typeof args.password === 'string' ? args.password : undefined
+          })
+        }
+        if (args.op === 'add') {
+          const sources = (Array.isArray(args.sources) ? args.sources : [])
+            .filter((s): s is string => typeof s === 'string')
+            .map((s) => needAbs(s))
+          return editArchive({
+            op: 'add',
+            archive: needAbs(args.archive),
+            sources,
+            dir: typeof args.dir === 'string' ? args.dir : '',
+            password: typeof args.password === 'string' ? args.password : undefined
+          })
+        }
+        return { error: 'unknown op: add, remove or rename' }
       case 'archive_verify':
         if (!archiveFeatureOn()) return { ok: false, checked: 0, errors: [ARCHIVE_OFF] }
         return verifyArchive(needAbs(args.archive), {
