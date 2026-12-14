@@ -52,7 +52,7 @@ import {
   XIcon
 } from './Icons'
 
-export type View = 'list' | 'grid' | 'compact'
+export type View = 'list' | 'grid' | 'compact' | 'columns'
 
 export type Virtual = { kind: 'flat' | 'search' | 'dupes' | 'archive'; label: string }
 
@@ -95,6 +95,8 @@ export type PaneState = {
   fmt: FolderView | null
   /** local repository the folder sits in, with the state of its own children */
   git?: GitView | null
+  /** a further page of a large folder is being read right now */
+  moreLoading?: boolean
 }
 
 export type SearchQuery = { query: string; content: string; regex: boolean }
@@ -158,6 +160,10 @@ type Props = {
   /** a plain click on the empty space: drop the highlight but keep the keyboard cursor there */
   onCursor(path: string | null): void
   onFilter(q: string): void
+  /** the list was scrolled to its end and the folder holds more rows than are loaded */
+  onMore?(): void
+  /** hidden files: the columns above the current folder are listed with the same rule */
+  showHidden: boolean
   /** sort + grouping menu, anchored at the button (works in both views) */
   onSortMenu(x: number, y: number): void
   onTabNew(): void
@@ -435,6 +441,36 @@ export function Pane(props: Props) {
   const entries = useMemo(() => groups.flatMap((g) => g.entries), [groups])
 
   const cur = pane.tabs[pane.ti]
+
+  /**
+   * Miller columns: the folders above the current one, each listed once. Only the last column is the
+   * pane's own listing, so sort, filter and the git switches apply there; the columns above it are
+   * read read-only, capped at 300 rows, and re-read on every navigation.
+   */
+  const colsOn = view === 'columns'
+  const [chain, setChain] = useState<{ path: string; entries: Entry[] }[]>([])
+  useEffect(() => {
+    if (!colsOn || !cur || cur.includes('://')) {
+      setChain((c) => (c.length ? [] : c))
+      return
+    }
+    let live = true
+    const ancestors = crumbs(cur)
+      .slice(0, -1)
+      .slice(-3)
+      .map((c) => c.path)
+    void Promise.all(
+      ancestors.map((p) =>
+        api.list(p, props.showHidden, false, { offset: 0, limit: 300 }).catch(() => null)
+      )
+    ).then((lists) => {
+      if (!live) return
+      setChain(ancestors.map((p, i) => ({ path: p, entries: lists[i]?.entries ?? [] })))
+    })
+    return () => {
+      live = false
+    }
+  }, [colsOn, cur, props.showHidden])
   /** the folders opened inside the archive, as breadcrumb segments with their inner paths */
   const archiveCrumbs = (() => {
     const dir = pane.archiveDir ?? ''
@@ -1074,8 +1110,13 @@ export function Pane(props: Props) {
           props.onZoom(ev.deltaY < 0 ? 8 : -8)
         }}
         onScroll={(e) => {
-          setScrollTop(e.currentTarget.scrollTop)
-          if (headRef.current) headRef.current.scrollLeft = e.currentTarget.scrollLeft
+          const el = e.currentTarget
+          setScrollTop(el.scrollTop)
+          if (headRef.current) headRef.current.scrollLeft = el.scrollLeft
+          // a paged folder continues itself: the end of the list asks for the next page
+          if (pane.listing?.limited && el.scrollTop + el.clientHeight > el.scrollHeight - ROW * 6) {
+            props.onMore?.()
+          }
         }}
         onDragOver={allowDrop}
         onDrop={(e) => dropOn(e, cur)}
@@ -1099,6 +1140,45 @@ export function Pane(props: Props) {
                 : pane.filter
                   ? t('چیزی با این نام نیست')
                   : t('پوشه خالی است')}
+          </div>
+        ) : view === 'columns' ? (
+          <div className="cols">
+            {[...chain, { path: cur, entries }].map((col, ci, all) => (
+              <div className={'cols-col' + (ci === all.length - 1 ? ' last' : '')} key={col.path + ':' + ci}>
+                <div className="cols-head" title={col.path}>
+                  <span dir="auto">{baseName(col.path) || col.path}</span>
+                </div>
+                <div className="cols-list">
+                  {col.entries.map((e) => (
+                    <div
+                      key={e.path}
+                      className={
+                        'cols-row' +
+                        (e.dir ? ' folder' : '') +
+                        (pane.sel.includes(e.path) ? ' on' : '') +
+                        (cutSet.has(e.path) ? ' cut' : '')
+                      }
+                      title={e.path}
+                      onClick={(ev) => {
+                        // one click walks a folder open, which is what a column is for
+                        if (e.dir) props.onNav(e.path)
+                        else {
+                          props.onSel([e.path], ev.ctrlKey || ev.metaKey ? 'toggle' : 'set')
+                          props.onCursor(e.path)
+                        }
+                      }}
+                      onDoubleClick={() => props.onOpen(e.path)}
+                    >
+                      <EntryIcon entry={e} iconSet={props.iconSet} size={15} />
+                      <span dir="auto" className="trunc">{e.name}</span>
+                      {pane.git?.states[e.name] && (
+                        <GitMark state={pane.git.states[e.name]} folder={e.dir} />
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
           </div>
         ) : view === 'list' ? (
           <div style={{ height: totalHeight, position: 'relative', minWidth }}>

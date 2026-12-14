@@ -609,6 +609,33 @@ export const UndoIcon = () => (
   </S>
 )
 
+/** The same arrow the other way round: a redo is an undo mirrored. */
+export const RedoIcon = () => (
+  <S>
+    <path d="M20 10a8 8 0 1 0-2.4 8.6" />
+    <path d="M20 4.5V10h-5.5" />
+  </S>
+)
+
+/** Three columns with a picked cell: the Miller view, not a list. */
+export const ColumnsIcon = () => (
+  <S>
+    <rect x="3" y="4.5" width="5" height="15" rx="1" />
+    <rect x="9.5" y="4.5" width="5" height="15" rx="1" />
+    <rect x="16" y="4.5" width="5" height="15" rx="1" />
+    <path d="M11 8.5h2" />
+  </S>
+)
+
+/** Arrow into a tray: a download, not a transfer between panes. */
+export const DownloadIcon = ({ size = 15 }: { size?: number }) => (
+  <S size={size}>
+    <path d="M12 4v10" />
+    <path d="M7.5 10.5L12 15l4.5-4.5" />
+    <path d="M4.5 18.5h15" />
+  </S>
+)
+
 export const MenuIcon = () => (
   <S>
     <path d="M4 6.5h16M4 12h16M4 17.5h10" />

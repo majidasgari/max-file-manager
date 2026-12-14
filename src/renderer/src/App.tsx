@@ -61,6 +61,9 @@ import { FOLDER_COLORS } from './folder-colors'
 import { PaneTree } from './PaneTree'
 import { TreePane } from './TreePane'
 import { SearchOverlay } from './SearchOverlay'
+import { Launcher } from './Launcher'
+import { DownloadDialog } from './DownloadDialog'
+import { RulesDialog } from './RulesDialog'
 import { Sidebar } from './Sidebar'
 import { SheetHead } from './Sheet'
 import { TabStrip } from './TabStrip'
@@ -72,7 +75,6 @@ import { WindowButtons } from './WindowButtons'
 import { CommandBar } from './CommandBar'
 import { BookmarkBar } from './BookmarkBar'
 import { BookmarkNameDialog } from './BookmarkNameDialog'
-import { AboutDialog } from './AboutDialog'
 import { isProgramName } from '../../shared/program.ts'
 import { profileUri } from '../../shared/remote-profile.ts'
 import { pairKey } from '../../shared/sync.ts'
@@ -145,8 +147,10 @@ import {
   AudioIcon,
   CodeIcon,
   CompactIcon,
+  ColumnsIcon,
   DocIcon,
   FileIcon,
+  FilterIcon,
   ImageIcon,
   InfoIcon,
   PieIcon,
@@ -156,6 +160,7 @@ import {
   SlidesIcon,
   StarIcon,
   TerminalIcon,
+  DownloadIcon,
   DriveIcon,
   DupeIcon,
   CopyIcon,
@@ -294,7 +299,8 @@ const patch = (panes: PaneState[], i: number, p: Partial<PaneState>): PaneState[
   panes.map((x, j) => (j === i ? { ...x, ...p } : x))
 
 /** Toolbar/keyboard cycle: thumbnails → compact → details, then back. */
-const cycleView = (v: View): View => (v === 'list' ? 'grid' : v === 'grid' ? 'compact' : 'list')
+const cycleView = (v: View): View =>
+  v === 'list' ? 'grid' : v === 'grid' ? 'compact' : v === 'compact' ? 'columns' : 'list'
 
 const tabOf = (s: PaneState) => s.tabs[s.ti]
 
@@ -350,7 +356,6 @@ export default function App() {
   const [markRowMenu, setMarkRowMenu] = useState<{ path: string; x: number; y: number } | null>(null)
   const [cloudRowMenu, setCloudRowMenu] = useState<{ binding: CloudBinding; x: number; y: number } | null>(null)
   const [markRename, setMarkRename] = useState<{ path: string; tick: number } | null>(null)
-  const [aboutOpen, setAboutOpen] = useState(false)
   const [appVersion, setAppVersion] = useState('')
   /** KDE/macOS have a settings app of their own; Windows uses the Control Panel button instead */
   const [sysSettings, setSysSettings] = useState(false)
@@ -400,7 +405,7 @@ export default function App() {
   const [free, setFree] = useState<number | null>(null)
   const [confirmAsk, setConfirmAsk] = useState<{ kind: 'trash' | 'delete'; paths: string[] } | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [prefsOpenPage, setPrefsOpenPage] = useState<'appearance' | 'columns' | null>(null)
+  const [prefsOpenPage, setPrefsOpenPage] = useState<'appearance' | 'columns' | 'about' | null>(null)
   const [menu, setMenu] = useState<{
     path: string | null
     tab?: number
@@ -432,6 +437,12 @@ export default function App() {
   const archiveOpRef = useRef<string | null>(null)
   /** the pair the sync workspace was opened for; the workspace owns its own compare/plan state */
   const [syncOpen, setSyncOpen] = useState<{ left: string; right: string } | null>(null)
+  /** Alt+Space: the launcher over apps, indexed files, bookmarks and commands */
+  const [launcherOpen, setLauncherOpen] = useState(false)
+  /** the HTTP download manager dialog */
+  const [downloadOpen, setDownloadOpen] = useState(false)
+  /** the folder-rule dialog for the active pane */
+  const [rulesOpen, setRulesOpen] = useState(false)
   const [syncKey, setSyncKey] = useState(0)
   const [syncProgress, setSyncProgress] = useState<SyncProgress | null>(null)
   const [syncPaused, setSyncPaused] = useState(false)
@@ -1295,11 +1306,48 @@ export default function App() {
     })
   }
 
+  /**
+   * The next page of a large folder: the same read, starting where the loaded list ends. The pane
+   * asks for it when the list is scrolled to its end; the status bar says how many of the total are
+   * here, so a paged folder is never mistaken for a complete one.
+   */
+  const loadMore = async (i: number) => {
+    const me = panes?.[i]
+    const l = me?.listing
+    const size = prefs.pageSize
+    if (!me || !l || me.moreLoading || !size || !l.limited) return
+    const total = l.total ?? 0
+    if (l.entries.length >= total) return
+    const dir = l.path
+    setPanes((p) => p && patch(p, i, { moreLoading: true }))
+    const next = await api
+      .list(dir, hidden, prefs.columns.includes('dims'), { offset: l.entries.length, limit: size })
+      .catch(() => null)
+    setPanes((p) => {
+      const cur = p?.[i]?.listing
+      if (!p || !cur || cur.path !== dir) return p && patch(p, i, { moreLoading: false })
+      const seen = new Set(cur.entries.map((e) => e.path))
+      const extra = (next?.entries ?? []).filter(
+        (e) => !seen.has(e.path) && (e.forceShow || !isIgnoredName(e.name, prefs.ignoreFiles))
+      )
+      return patch(p, i, {
+        moreLoading: false,
+        listing: { ...cur, entries: [...cur.entries, ...extra], total: next?.total ?? cur.total }
+      })
+    })
+  }
+
   const load = async (i: number, dir: string, quiet = false) => {
     const seq = ++loadSeq.current[i]
     if (!quiet) setPanes((p) => p && patch(p, i, { loading: true }))
     try {
-      const listing = await api.list(dir, hidden, prefs.columns.includes('dims'))
+      const size = prefs.pageSize
+      const listing = await api.list(
+        dir,
+        hidden,
+        prefs.columns.includes('dims'),
+        size > 0 ? { offset: 0, limit: size } : undefined
+      )
       if (loadSeq.current[i] !== seq) return
       // A stored view is only honored while the user wants folder views remembered.
       const stored = (listing.format as FolderView | null) ?? null
@@ -1441,6 +1489,52 @@ export default function App() {
         }
       })
   }, [prefs.hotkey, prefs.hotkeyEnabled])
+
+  // Alt+Space: the launcher. The OS-level shortcut is registered beside the Win+E hotkey (and
+  // re-claimed after it, since `registerHotkey` clears every shortcut); the key also works while
+  // the window has focus, which is what Wayland leaves when it refuses a global shortcut.
+  useEffect(() => {
+    void api.registerLauncher(prefs.launcherKey)
+    return api.onLauncher(() => setLauncherOpen(true))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prefs.launcherKey, prefs.hotkey, prefs.hotkeyEnabled])
+
+  useEffect(() => {
+    const onKey = (ev: KeyboardEvent): void => {
+      if (!prefs.launcherKey || !matchAccel(prefs.launcherKey, ev)) return
+      const el = document.activeElement as HTMLElement | null
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return
+      ev.preventDefault()
+      setLauncherOpen((v) => !v)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [prefs.launcherKey])
+
+  // Alt+Q: «Quick Look» for the selected file, in its own window (the same router archive members
+  // use). Registered globally like the launcher, with the focused-window fallback beside it.
+  useEffect(() => {
+    const open = (): void => {
+      const me = panes?.[active]
+      const p = me?.sel[me.sel.length - 1] ?? navAnchor.current ?? ''
+      const e = p && me ? paneEntries(me).find((x) => x.path === p) : undefined
+      if (!e || e.dir) return
+      openExtractedFile(e.path, (e.ext || '').toLowerCase())
+    }
+    void api.registerQuickLook(prefs.quickLookKey)
+    const off = api.onQuickLook(open)
+    const onKey = (ev: KeyboardEvent): void => {
+      if (!prefs.quickLookKey || !matchAccel(prefs.quickLookKey, ev)) return
+      ev.preventDefault()
+      open()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => {
+      off()
+      window.removeEventListener('keydown', onKey)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prefs.quickLookKey])
 
   // Windows: Win+E is claimed by the keyboard-hook helper (RegisterHotKey refuses it); say so when it failed
   useEffect(() => {
@@ -1667,6 +1761,12 @@ export default function App() {
   const doUndo = async () => {
     const r = await api.undo.run()
     setNote(r.done ? `بازگردانی شد: ${r.label} (${fa(r.done)})` : t('چیزی برای بازگردانی نیست'))
+    if (r.done) reloadAll()
+  }
+
+  const doRedo = async () => {
+    const r = await api.undo.redo()
+    setNote(r.done ? t('ازنو شد: {label} ({n})', { label: r.label, n: fa(r.done) }) : t('چیزی برای ازنو نیست'))
     if (r.done) reloadAll()
   }
 
@@ -3180,6 +3280,12 @@ export default function App() {
       case 'gitDiff':
         if (path) void openGitDiff(path)
         break
+      case 'download':
+        setDownloadOpen(true)
+        break
+      case 'rules':
+        setRulesOpen(true)
+        break
       case 'reveal':
         if (path) void api.reveal(path)
         break
@@ -3671,6 +3777,8 @@ export default function App() {
           : [
               { sep: true } as MenuItem,
               { id: 'terminal', label: t('ترمینال اینجا'), key: 'Ctrl+Alt+T', icon: <TerminalIcon /> } as MenuItem,
+              { id: 'download', label: t('دانلود از اینترنت…'), key: 'Ctrl+Shift+J', icon: <DownloadIcon /> } as MenuItem,
+              { id: 'rules', label: t('قاعدهٔ پوشه…'), key: 'Ctrl+Alt+R', icon: <FilterIcon /> } as MenuItem,
               { sep: true } as MenuItem,
               { id: 'dupes', label: t('فایل‌های تکراری'), icon: <GaugeIcon /> } as MenuItem
             ]),
@@ -3844,6 +3952,7 @@ export default function App() {
       ...(entry?.dir && !remoteHere
         ? [
             { id: 'terminal', label: t('ترمینال اینجا'), key: 'Ctrl+Alt+T', icon: <TerminalIcon /> } as MenuItem,
+            { id: 'download', label: t('دانلود از اینترنت…'), key: 'Ctrl+Shift+J', icon: <DownloadIcon /> } as MenuItem,
             { id: 'breakdown', label: t('نمودار محتوا…'), icon: <PieIcon /> } as MenuItem
           ]
         : []),
@@ -4421,6 +4530,9 @@ export default function App() {
     flat: () => void runFlat(active),
     dupes: () => void runDupes(active),
     undo: () => void doUndo(),
+    redo: () => void doRedo(),
+    download: () => setDownloadOpen(true),
+    rules: () => setRulesOpen(true),
     selectAll: () =>
       setPanes((p) => p && patch(p, active, { sel: visibleOf(active).map((e) => e.path) })),
     filter: () => setFilterTicks((ticks) => ticks.map((n, j) => (j === active ? n + 1 : n))),
@@ -5243,7 +5355,22 @@ export default function App() {
           >
             <CompactIcon />
           </button>
+          <button
+            className={'tb' + (activeView === 'columns' ? ' on' : '')}
+            title={t('نمای ستونی')}
+            aria-pressed={activeView === 'columns'}
+            onClick={() => setView('columns')}
+          >
+            <ColumnsIcon />
+          </button>
         </div>
+        <button
+          className="tb"
+          title={t('دانلود از اینترنت (Ctrl+Shift+J)')}
+          onClick={() => setDownloadOpen(true)}
+        >
+          <DownloadIcon />
+        </button>
         <button
           className={'tb' + (hidden ? ' on' : '')}
           title={t(t('فایل‌های مخفی (Ctrl+H)'))}
@@ -5345,7 +5472,7 @@ export default function App() {
             })
           }}
           onChange={updatePrefs}
-          onAbout={() => setAboutOpen(true)}
+          version={appVersion}
           onClose={() => {
             setSettingsOpen(false)
             setPrefsOpenPage(null)
@@ -5548,6 +5675,8 @@ export default function App() {
             onForward={() => jump(i, 1)}
             onUp={() => up(i)}
             onRefresh={() => void load(i, tabOf(pane))}
+            onMore={() => void loadMore(i)}
+            showHidden={hidden}
             onOpen={(path) => openEntry(i, path)}
             onArchiveDir={(inner) => openArchiveDir(i, inner)}
             onCursor={(path) => {
@@ -5881,7 +6010,12 @@ export default function App() {
           {panes[active].virtual
             ? `${fa(visible.length)} نتیجه`
             : panes[active].listing
-              ? t('{n} مورد', { n: fa(visible.length) })
+              ? panes[active].listing.limited
+                ? t('{n} از {total} مورد — ادامه با اسکرول', {
+                    n: fa(visible.length),
+                    total: fa(panes[active].listing.total ?? visible.length)
+                  })
+                : t('{n} مورد', { n: fa(visible.length) })
               : panes[active].loading
                 ? t('در حال خواندن…')
                 : t('فهرستی نیست')}
@@ -5996,6 +6130,41 @@ export default function App() {
         <span className="spacer" />
         {note && <span className="status-note">{note}</span>}
       </footer>
+
+      {rulesOpen && (
+        <RulesDialog
+          dir={tabOf(panes[active])}
+          onClose={() => setRulesOpen(false)}
+          onNote={setNote}
+          onApplied={() => void load(active, tabOf(panes[active]))}
+        />
+      )}
+
+      {downloadOpen && (
+        <DownloadDialog
+          dir={tabOf(panes[active])}
+          onClose={() => {
+            setDownloadOpen(false)
+            void load(active, tabOf(panes[active]))
+          }}
+          onNote={setNote}
+        />
+      )}
+
+      {launcherOpen && (
+        <Launcher
+          dir={tabOf(panes[active])}
+          marks={marks}
+          onOpenPath={(p, dir) => {
+            if (dir) go(active, p)
+            else void api.open(p)
+          }}
+          onLaunchApp={(id) => void api.apps.launch(id, tabOf(panes[active]))}
+          onRunCommand={(id) => RUN[id]?.()}
+          onNote={setNote}
+          onClose={() => setLauncherOpen(false)}
+        />
+      )}
 
       {searchOpen && (
         <SearchOverlay
@@ -6483,8 +6652,6 @@ export default function App() {
           onClose={() => setSymlinkFor(null)}
         />
       )}
-
-      {aboutOpen && <AboutDialog version={appVersion} onClose={() => setAboutOpen(false)} />}
 
       {markRename && (
         <BookmarkNameDialog

@@ -157,6 +157,38 @@ test('renameMany renames and undo reverses it', async () => {
   assert.equal(await exists(path.join(root, 'x-a.txt')), false)
 })
 
+test('a rename can be redone, and new work clears the redo', async () => {
+  const root = await tmp()
+  await fs.writeFile(path.join(root, 'a.txt'), 'a')
+
+  const { e } = engine()
+  await e.renameMany([{ from: path.join(root, 'a.txt'), to: path.join(root, 'b.txt') }])
+  assert.equal(e.redoDepth(), 0, 'a fresh change leaves nothing to redo')
+
+  await e.undo()
+  assert.ok(await exists(path.join(root, 'a.txt')))
+  assert.equal(e.redoDepth(), 1)
+
+  const r = await e.redo()
+  assert.equal(r.done, 1)
+  assert.ok(await exists(path.join(root, 'b.txt')), 'redo re-applies the rename')
+  assert.equal(await exists(path.join(root, 'a.txt')), false)
+  assert.equal(e.undoDepth(), 1, 'the redone change can be undone again')
+
+  await e.renameMany([{ from: path.join(root, 'b.txt'), to: path.join(root, 'c.txt') }])
+  assert.equal(e.redoDepth(), 0, 'new work invalidates the old redo')
+})
+
+test('an undone creation is not redone, so nothing comes back empty', async () => {
+  const root = await tmp()
+  const { e } = engine()
+  await e.createFile(root, 'note.txt', 'content')
+  await e.undo()
+  assert.equal(e.redoDepth(), 0)
+  assert.deepEqual(await e.redo(), { done: 0, label: '' })
+  assert.equal(await exists(path.join(root, 'note.txt')), false, 'an empty file would be data loss')
+})
+
 test('makeDir creates and undo removes it', async () => {
   const root = await tmp()
   const { e } = engine()

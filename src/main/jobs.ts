@@ -107,6 +107,9 @@ export type Engine = {
   createFile(dir: string, name: string, content?: string): Promise<Result>
   undo(): Promise<{ done: number; label: string }>
   undoDepth(): number
+  /** take back the last undo (moves and renames only: an undone creation cannot come back) */
+  redo(): Promise<{ done: number; label: string }>
+  redoDepth(): number
 }
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
@@ -222,6 +225,7 @@ export function createEngine(emit: (job: Job) => void, remote?: RemoteFs): Engin
   const jobs = new Map<string, Job>()
   const ctls = new Map<string, Ctl>()
   const undoStack: UndoRec[] = []
+  const redoStack: UndoRec[] = []
   let chained: Promise<void> = Promise.resolve()
   let seq = 0
 
@@ -411,6 +415,30 @@ export function createEngine(emit: (job: Job) => void, remote?: RemoteFs): Engin
   const undoPush = (label: string, pairs: [string, string][], inverse: UndoRec['inverse'] = 'rename') => {
     undoStack.push({ label, pairs, inverse })
     if (undoStack.length > 20) undoStack.shift()
+    // new work invalidates a redo: it belongs to a tree that no longer exists
+    redoStack.length = 0
+  }
+
+  /** The inverse of one record; shared by undo and redo, which only differ in direction. */
+  async function applyInverse(rec: UndoRec): Promise<number> {
+    let done = 0
+    for (const [from, to] of [...rec.pairs].reverse()) {
+      try {
+        if (rec.inverse === 'rmdir') {
+          if (isRemotePath(from)) await requireRemote().remove(from)
+          else await fs.rmdir(from)
+        } else if (rec.inverse === 'unlink') {
+          if (isRemotePath(from)) await requireRemote().remove(from)
+          else await fs.unlink(from)
+        } else {
+          await moveAny(to, from)
+        }
+        done++
+      } catch {
+        // keep going: one unrestorable item must not block the rest
+      }
+    }
+    return done
   }
 
   function start(kind: JobKind, sources: string[], dest: string, opts: JobOpts = {}): Job {
@@ -839,25 +867,24 @@ export function createEngine(emit: (job: Job) => void, remote?: RemoteFs): Engin
     undo: async () => {
       const rec = undoStack.pop()
       if (!rec) return { done: 0, label: '' }
-      let done = 0
-      for (const [from, to] of [...rec.pairs].reverse()) {
-        try {
-          if (rec.inverse === 'rmdir') {
-            if (isRemotePath(from)) await requireRemote().remove(from)
-            else await fs.rmdir(from)
-          } else if (rec.inverse === 'unlink') {
-            if (isRemotePath(from)) await requireRemote().remove(from)
-            else await fs.unlink(from)
-          } else {
-            await moveAny(to, from)
-          }
-          done++
-        } catch {
-          // keep going: one unrestorable item must not block the rest
-        }
+      const done = await applyInverse(rec)
+      // only a move/rename can be redone: an undone creation would come back as an empty
+      // file or folder, which is data loss dressed as an undo
+      if (rec.inverse === 'rename') {
+        redoStack.push({ ...rec, pairs: rec.pairs.map(([a, b]) => [b, a]) })
+        if (redoStack.length > 20) redoStack.shift()
       }
       return { done, label: rec.label }
     },
-    undoDepth: () => undoStack.length
+    undoDepth: () => undoStack.length,
+    redo: async () => {
+      const rec = redoStack.pop()
+      if (!rec) return { done: 0, label: '' }
+      const done = await applyInverse(rec)
+      undoStack.push({ ...rec, pairs: rec.pairs.map(([a, b]) => [b, a]) })
+      if (undoStack.length > 20) undoStack.shift()
+      return { done, label: rec.label }
+    },
+    redoDepth: () => redoStack.length
   }
 }

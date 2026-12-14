@@ -17,7 +17,7 @@ const COMPACT_MIN_W = 170
 const OVERSCAN = 8
 
 type Place = { name: string; path: string }
-type View = 'list' | 'grid' | 'compact'
+type View = 'list' | 'grid' | 'compact' | 'columns'
 
 /** The panes' `gridMeta` caption, built from the entry alone; a rating lives in the folder's
  *  `.mfm.json`, which the picker never loads, so that column stays blank here. */

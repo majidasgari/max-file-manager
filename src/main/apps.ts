@@ -1046,7 +1046,7 @@ const macDefaultApp = async (file: string): Promise<{ id: string; name: string }
 
 /** Every application that can open the file: `.desktop` entries on Linux, registry command
  * lines on Windows, LaunchServices bundles on macOS; the current handler first. */
-export async function listApps(p: string, all = false): Promise<DesktopApp[]> {
+export async function listApps(p: string, all = false, icons = true): Promise<DesktopApp[]> {
   if (process.platform === 'win32') return listAppsWindows(p, all)
   if (process.platform === 'darwin') return listAppsMac(p, all)
   const mime = mimeForPath(p)
@@ -1081,13 +1081,16 @@ export async function listApps(p: string, all = false): Promise<DesktopApp[]> {
       })
     }
   }
-  // resolving icons is filesystem work: do it in small parallel batches, not one stat chain per app
-  for (let i = 0; i < apps.length; i += 16) {
-    await Promise.all(
-      apps.slice(i, i + 16).map(async (app) => {
-        app.iconPath = await appIconPath(app.icon)
-      })
-    )
+  // resolving icons is filesystem work: do it in small parallel batches, not one stat chain per app.
+  // A caller that draws no icons (the launcher: 247 apps × ~18 ms of lookups) asks to skip it.
+  if (icons) {
+    for (let i = 0; i < apps.length; i += 16) {
+      await Promise.all(
+        apps.slice(i, i + 16).map(async (app) => {
+          app.iconPath = await appIconPath(app.icon)
+        })
+      )
+    }
   }
   return apps.sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || a.name.localeCompare(b.name))
 }

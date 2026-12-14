@@ -33,8 +33,8 @@ contextBridge.exposeInMainWorld('api', {
     status: () => ipcRenderer.invoke('portal:status'),
     configure: (enabled: boolean) => ipcRenderer.invoke('portal:configure', enabled)
   },
-  list: (dir: string, showHidden: boolean, dims = false) =>
-    ipcRenderer.invoke('fs:list', dir, showHidden, dims),
+  list: (dir: string, showHidden: boolean, dims = false, page?: { offset: number; limit: number }) =>
+    ipcRenderer.invoke('fs:list', dir, showHidden, dims, page),
   /** Watch the folders on screen; main sends `fs:changed` when one of them changes on disk. */
   watchDirs: (dirs: string[]) => ipcRenderer.invoke('fs:watch', dirs),
   onFsChange: (cb: (dir: string) => void) => {
@@ -64,6 +64,18 @@ contextBridge.exposeInMainWorld('api', {
   archiveExtractOne: (archive: string, name: string) =>
     ipcRenderer.invoke('fs:archiveExtractOne', { archive, name }),
   registerHotkey: (accel: string) => ipcRenderer.invoke('hotkey:register', accel),
+  registerLauncher: (accel: string) => ipcRenderer.invoke('launcher:register', accel),
+  registerQuickLook: (accel: string) => ipcRenderer.invoke('quicklook:register', accel),
+  onLauncher: (cb: () => void) => {
+    const fn = (): void => cb()
+    ipcRenderer.on('app:launcher', fn)
+    return () => ipcRenderer.removeListener('app:launcher', fn)
+  },
+  onQuickLook: (cb: () => void) => {
+    const fn = (): void => cb()
+    ipcRenderer.on('app:quicklook', fn)
+    return () => ipcRenderer.removeListener('app:quicklook', fn)
+  },
   wineTakeover: (on: boolean, autostart = false) => ipcRenderer.invoke('wine:takeover', on, autostart),
   platform: process.platform,
   desktop:
@@ -281,7 +293,7 @@ contextBridge.exposeInMainWorld('api', {
       ipcRenderer.invoke('clipboard:saveImage', { dir, name, data })
   },
   apps: {
-    list: (p: string) => ipcRenderer.invoke('apps:list', p),
+    list: (p: string, all = false, icons = true) => ipcRenderer.invoke('apps:list', p, all, icons),
     openWith: (p: string, all = false) => ipcRenderer.invoke('apps:openWith', { path: p, all }),
     setDefault: (p: string, id: string) => ipcRenderer.invoke('apps:setDefault', { path: p, id }),
     default: (p: string) => ipcRenderer.invoke('apps:default', p),
@@ -383,7 +395,29 @@ contextBridge.exposeInMainWorld('api', {
       ipcRenderer.invoke('app:setWallpaper', p, fillMode),
     quit: () => ipcRenderer.invoke('app:quit')
   },
-  undo: { run: () => ipcRenderer.invoke('undo:run'), depth: () => ipcRenderer.invoke('undo:depth') },
+  undo: {
+    run: () => ipcRenderer.invoke('undo:run'),
+    depth: () => ipcRenderer.invoke('undo:depth'),
+    redo: () => ipcRenderer.invoke('undo:redo'),
+    redoDepth: () => ipcRenderer.invoke('undo:redoDepth')
+  },
+  download: {
+    start: (req: { url: string; dir: string; name?: string; lanes?: number }) =>
+      ipcRenderer.invoke('download:start', req),
+    pause: (id: string) => ipcRenderer.invoke('download:pause', id),
+    resume: (id: string) => ipcRenderer.invoke('download:resume', id),
+    cancel: (id: string) => ipcRenderer.invoke('download:cancel', id),
+    list: () => ipcRenderer.invoke('download:list'),
+    onUpdate: (cb: (d: unknown) => void) => {
+      const fn = (_e: unknown, d: unknown) => cb(d)
+      ipcRenderer.on('download:update', fn)
+      return () => ipcRenderer.removeListener('download:update', fn)
+    }
+  },
+  rules: {
+    plan: (rule: unknown, dir: string) => ipcRenderer.invoke('rules:plan', { rule, dir }),
+    apply: (steps: unknown) => ipcRenderer.invoke('rules:apply', { steps })
+  },
   window: {
     minimize: () => ipcRenderer.invoke('window:control', 'minimize'),
     maximize: () => ipcRenderer.invoke('window:control', 'maximize'),

@@ -26,7 +26,7 @@ export const DEFAULT_TOOLBAR = [
 ]
 
 export type Lang = 'en' | 'fa'
-export type View = 'list' | 'grid' | 'compact'
+export type View = 'list' | 'grid' | 'compact' | 'columns'
 export type Layout = 'dual' | 'single'
 export type DoubleClick = 'open' | 'gallery' | 'preview'
 export type ColId = 'type' | 'size' | 'date' | 'mode' | 'owner' | 'links' | 'dims' | 'rating'
@@ -212,6 +212,8 @@ export type Prefs = {
   rememberFolderView: boolean
   /** file names hidden from every listing (glob allowed); metadata files by default */
   ignoreFiles: string[]
+  /** rows read and sent per page in a folder; 0 turns paging off (a huge folder then loads whole) */
+  pageSize: number
   /** show the git branch/status of a local repository and mark its files (default on) */
   gitBadges: boolean
   /** hide the files git ignores in that repository */
@@ -242,6 +244,10 @@ export type Prefs = {
   startup: 'session' | 'folder' | 'thisPc'
   hotkey: string
   hotkeyEnabled: boolean
+  /** Alt+Space by default; empty turns the launcher off. Registered beside the Win+E hotkey. */
+  launcherKey: string
+  /** Alt+Q by default: opens the selected file in a standalone preview window */
+  quickLookKey: string
   /** Windows: Win+E opens this window instead of Explorer (needs the keyboard-hook helper) */
   winE: boolean
   /** Windows: keep that helper running after the app quits (starts at sign-in) */
@@ -436,6 +442,7 @@ export const DEFAULTS: Prefs = {
   groupBy: 'none',
   rememberFolderView: true,
   ignoreFiles: DEFAULT_IGNORE_FILES,
+  pageSize: 2000,
   gitBadges: true,
   gitHideIgnored: false,
   gitOnlyChanged: false,
@@ -452,6 +459,8 @@ export const DEFAULTS: Prefs = {
   startup: 'session',
   hotkey: 'Super+E',
   hotkeyEnabled: false,
+  launcherKey: 'Alt+Space',
+  quickLookKey: 'Alt+Q',
   winE: true,
   winEAutostart: true,
   startFolder: '',
@@ -481,7 +490,7 @@ export type NamedLayout = {
   sidebar?: 'docked' | 'float'
   sidebarOpen?: boolean
   sidebarWidth?: number
-  view?: 'list' | 'grid' | 'compact'
+  view?: 'list' | 'grid' | 'compact' | 'columns'
   columns?: string[]
   toolbar?: string[]
 }
@@ -697,7 +706,7 @@ export function mergePrefs(
     theme: p.theme === 'light' || p.theme === 'system' ? p.theme : 'dark',
     colorTheme: isColorTheme(p.colorTheme) ? p.colorTheme : DEFAULT_COLOR_THEME,
     fontFamily: cleanFontFamily(p.fontFamily),
-    view: p.view === 'grid' || p.view === 'compact' ? p.view : 'list',
+    view: p.view === 'grid' || p.view === 'compact' || p.view === 'columns' ? p.view : 'list',
     foldersFirst: p.foldersFirst !== false,
     showHidden: p.showHidden === true,
     showSymlink: p.showSymlink === true,
@@ -857,6 +866,10 @@ export function mergePrefs(
       : 'none',
     rememberFolderView: p.rememberFolderView !== false,
     ignoreFiles: migratedIgnoreFiles(p.ignoreFiles),
+    pageSize:
+      typeof p.pageSize === 'number' && Number.isFinite(p.pageSize)
+        ? Math.max(0, Math.min(50_000, Math.round(p.pageSize)))
+        : 2000,
     gitBadges: p.gitBadges !== false,
     gitHideIgnored: p.gitHideIgnored === true,
     gitOnlyChanged: p.gitOnlyChanged === true,
@@ -883,6 +896,13 @@ export function mergePrefs(
     startup: p.startup === 'folder' || p.startup === 'thisPc' ? p.startup : 'session',
     hotkey: typeof p.hotkey === 'string' && p.hotkey.trim() ? p.hotkey.trim() : 'Super+E',
     hotkeyEnabled: p.hotkeyEnabled === true,
+    launcherKey:
+      typeof p.launcherKey === 'string'
+        ? p.launcherKey.trim()
+        : (p as { launcher?: unknown }).launcher === false
+          ? ''
+          : 'Alt+Space',
+    quickLookKey: typeof p.quickLookKey === 'string' ? p.quickLookKey.trim() : 'Alt+Q',
     winE: p.winE !== false,
     winEAutostart: p.winEAutostart !== false,
     startFolder: typeof p.startFolder === 'string' ? p.startFolder : '',

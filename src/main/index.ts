@@ -144,6 +144,9 @@ import { randomBytes } from 'node:crypto'
 import { copyFilesToClipboard, readClipboardFiles, releaseFileClipboard } from './fileclip.ts'
 import { diffFiles } from './sync.ts'
 import { gitChildren } from '../shared/git.ts'
+import { createDownloads } from './download.ts'
+import { applySteps, plan as planRuleFor, ruleEntries } from './rules.ts'
+import { cleanRule, ruleProblem, type RuleStep } from '../shared/rules.ts'
 import { gitDiffHead, gitLog, gitStatus, relTo } from './git.ts'
 import {
   cleanEncryption,
@@ -408,7 +411,20 @@ const OFFICE_EXT = new Set(['docx', 'pptx', 'xlsx', 'odt', 'ods', 'odp', 'csv', 
 /** What the bundled office engines fetch: substitute fonts and the HarfBuzz bytecode. */
 const ASSET_EXT = new Set(['ttf', 'otf', 'woff', 'woff2', 'wasm'])
 
-async function list(dir: string, showHidden: boolean, dims = false) {
+/**
+ * One folder listing.
+ *
+ * A very large folder is read in pages: names and kinds come from one `readdir` (no `lstat` per
+ * entry), the whole list is ordered by name and only the requested slice is stat'ed, serialised and
+ * sent. 100,000 files take about eight seconds to *fully* stat and ship as JSON; one page of them is
+ * a fraction of that, and the renderer appends the next page when the list is scrolled to its end.
+ */
+async function list(
+  dir: string,
+  showHidden: boolean,
+  dims = false,
+  page?: { offset: number; limit: number }
+) {
   const meta = await readMeta(dir).catch(() => null)
   const forced = new Set(meta?.shown ?? [])
   const dirents = await fs.readdir(dir, { withFileTypes: true })
@@ -424,6 +440,16 @@ async function list(dir: string, showHidden: boolean, dims = false) {
       link: d.isSymbolicLink() || undefined,
       forceShow: forced.has(d.name) || undefined
     }))
+  // a page needs a total order before anything is stat'ed: names are all the metadata it has
+  let total = entries.length
+  let offset = 0
+  let limited = false
+  if (page) {
+    entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+    offset = Math.max(0, page.offset)
+    limited = page.limit > 0 && total > page.limit
+    entries = entries.slice(offset, page.limit > 0 ? offset + page.limit : undefined)
+  }
   await fillStats(entries)
   // folder look comes from the folder's own marker file; capped so a 5k-folder directory stays quick
   const folders = entries.filter((e) => e.dir).slice(0, 1000)
@@ -459,15 +485,36 @@ async function list(dir: string, showHidden: boolean, dims = false) {
     }
   }
   const parent = path.dirname(dir)
-  return { path: dir, parent: parent === dir ? null : parent, entries }
+  return {
+    path: dir,
+    parent: parent === dir ? null : parent,
+    entries,
+    /** how many names the folder holds (a page may hold fewer) */
+    total,
+    offset,
+    limited
+  }
 }
 
 /** One listing path for the two stores; callers never care which protocol answers. */
-async function listAny(dir: string, showHidden: boolean, dims = false) {
-  if (!isRemotePath(dir)) return list(dir, showHidden, dims)
+async function listAny(
+  dir: string,
+  showHidden: boolean,
+  dims = false,
+  page?: { offset: number; limit: number }
+) {
+  if (!isRemotePath(dir)) return list(dir, showHidden, dims, page)
   const remote = await remoteFs.list(dir, showHidden)
+  if (!page) return { ...remote, pins: [], labels: {}, ratings: {}, notes: {}, format: null }
+  // a remote folder arrives whole, so paginating it is a slice of the same array
+  const sorted = [...remote.entries].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+  const limit = page.limit > 0 ? page.limit : sorted.length
   return {
     ...remote,
+    entries: sorted.slice(page.offset, page.offset + limit),
+    total: sorted.length,
+    offset: page.offset,
+    limited: sorted.length > limit,
     pins: [],
     labels: {},
     ratings: {},
@@ -869,6 +916,29 @@ function registerHotkey(accel: string): { ok: boolean; accel: string } {
     if (win.isMinimized()) win.restore()
     win.show()
     win.focus()
+  })
+  return { ok, accel: a }
+}
+
+/**
+ * A shortcut beside the Win+E one (which owns `unregisterAll`); the channel says what the window
+ * should do. Wayland may refuse the OS-level registration: the renderer keeps a focused-window
+ * handler of its own, so the key still works there and the feature degrades quietly.
+ */
+function registerAuxHotkey(accel: string, channel: string): { ok: boolean; accel: string } {
+  const a = String(accel ?? '').trim()
+  if (!a) return { ok: false, accel: '' }
+  try {
+    globalShortcut.unregister(a)
+  } catch {
+    // not registered yet: nothing to take back
+  }
+  const ok = globalShortcut.register(a, () => {
+    if (!win || win.isDestroyed()) return
+    if (win.isMinimized()) win.restore()
+    win.show()
+    win.focus()
+    win.webContents.send(channel)
   })
   return { ok, accel: a }
 }
@@ -1654,6 +1724,10 @@ app.whenReady().then(async () => {
   const engine = createEngine((job) => {
     if (win && !win.isDestroyed()) win.webContents.send('job:update', job)
   }, remoteFs)
+  /** HTTP downloads: the app's own engine, one file over several ranges, resumable */
+  const downloads = createDownloads((d) => {
+    if (win && !win.isDestroyed()) win.webContents.send('download:update', d)
+  })
   /**
    * Every delete — UI and MCP — goes through the job queue, so it gets a percentage, a per-file
    * log and the same pause/cancel controls as a transfer. Remote stores have no recycle bin.
@@ -1664,8 +1738,10 @@ app.whenReady().then(async () => {
       trash: (p) => shell.trashItem(p)
     }).result
 
-  ipcMain.handle('fs:list', async (_e, dir: string, showHidden: boolean, dims = false) => {
-    const l = await listAny(dir, !!showHidden, dims)
+  ipcMain.handle(
+    'fs:list',
+    async (_e, dir: string, showHidden: boolean, dims = false, page?: { offset: number; limit: number }) => {
+      const l = await listAny(dir, !!showHidden, dims, page)
     const meta = path.isAbsolute(dir) ? await readMeta(dir) : null
     // file colours live in the parent folder's marker; folders carry their own colour already
     if (meta?.colors) {
@@ -1676,15 +1752,16 @@ app.whenReady().then(async () => {
       const c = cloudService.forPath(e.path)
       if (c) e.cloud = c
     }
-    return {
-      ...l,
-      pins: meta?.pins ?? [],
-      labels: meta?.labels ?? {},
-      ratings: meta?.ratings ?? {},
-      notes: meta?.notes ?? {},
-      format: meta?.format ?? null
+      return {
+        ...l,
+        pins: meta?.pins ?? [],
+        labels: meta?.labels ?? {},
+        ratings: meta?.ratings ?? {},
+        notes: meta?.notes ?? {},
+        format: meta?.format ?? null
+      }
     }
-  })
+  )
   /** Everything the properties dialog shows, in one stat round-trip. */
   /**
    * Drag/shortcut debugging: `MFM_DRAG_DEBUG=1` for a console session, or an empty
@@ -1948,6 +2025,8 @@ app.whenReady().then(async () => {
     path.isAbsolute(a.dir) ? setMeta(a.dir, a.meta ?? {}) : null
   )
   ipcMain.handle('hotkey:register', (_e, accel: string) => registerHotkey(accel))
+  ipcMain.handle('launcher:register', (_e, accel: string) => registerAuxHotkey(accel, 'app:launcher'))
+  ipcMain.handle('quicklook:register', (_e, accel: string) => registerAuxHotkey(accel, 'app:quicklook'))
   ipcMain.handle('wine:takeover', (_e, on: boolean, autostart: boolean) =>
     winETakeover(on === true, autostart === true)
   )
@@ -2182,7 +2261,12 @@ app.whenReady().then(async () => {
         return unmountDrive(String(args.device ?? ''))
       case 'list': {
         const dir = needPath(args.path)
-        const l = await listAny(dir, !!args.hidden, !!args.dims)
+        const l = await listAny(
+          dir,
+          !!args.hidden,
+          !!args.dims,
+          args.limit ? { offset: Number(args.offset ?? 0), limit: Number(args.limit) } : undefined
+        )
         const meta = path.isAbsolute(dir) ? await readMeta(dir) : null
         if (meta?.colors) for (const e of l.entries) if (!e.dir && meta.colors[e.name]) e.color = meta.colors[e.name]
         return {
@@ -2353,6 +2437,36 @@ app.whenReady().then(async () => {
         return engine.files(String(args.id ?? ''))
       case 'undo_depth':
         return engine.undoDepth()
+      case 'redo':
+        return engine.redo()
+      case 'redo_depth':
+        return engine.redoDepth()
+      case 'download_start':
+        return downloads.start({
+          url: String(args.url ?? ''),
+          dir: String(args.dir ?? ''),
+          name: args.name ? String(args.name) : undefined,
+          lanes: Number(args.lanes ?? 4)
+        })
+      case 'download_pause':
+        return downloads.pause(String(args.id ?? ''))
+      case 'download_resume':
+        return downloads.resume(String(args.id ?? ''))
+      case 'download_cancel':
+        return downloads.cancel(String(args.id ?? ''))
+      case 'downloads_list':
+        return downloads.list()
+      case 'rule_plan':
+      case 'rule_apply': {
+        const dir = needAbs(args.dir)
+        const rule = cleanRule(args.rule)
+        if (!rule) throw new Error('a rule object is required')
+        const steps = planRuleFor(rule, dir, await ruleEntries(dir))
+        if (tool === 'rule_plan') return { steps: steps.slice(0, 2000), total: steps.length, problem: ruleProblem(rule) }
+        return applySteps(steps.slice(0, 5000), async (p) => {
+          await shell.trashItem(p)
+        })
+      }
       case 'state':
         return readStore('state') ?? {}
       case 'mcp_status': {
@@ -3369,6 +3483,44 @@ app.whenReady().then(async () => {
   ipcMain.handle('job:clear', () => engine.clear())
   ipcMain.handle('undo:run', () => engine.undo())
   ipcMain.handle('undo:depth', () => engine.undoDepth())
+  ipcMain.handle('undo:redo', () => engine.redo())
+  ipcMain.handle('undo:redoDepth', () => engine.redoDepth())
+  ipcMain.handle('download:start', (_e, req: { url?: string; dir?: string; name?: string; lanes?: number }) =>
+    downloads.start({
+      url: String(req?.url ?? ''),
+      dir: String(req?.dir ?? ''),
+      name: req?.name ? String(req.name) : undefined,
+      lanes: Number(req?.lanes ?? 4)
+    })
+  )
+  ipcMain.handle('download:pause', (_e, id: string) => downloads.pause(String(id ?? '')))
+  ipcMain.handle('download:resume', (_e, id: string) => downloads.resume(String(id ?? '')))
+  ipcMain.handle('download:cancel', (_e, id: string) => downloads.cancel(String(id ?? '')))
+  ipcMain.handle('download:list', () => downloads.list())
+  /** folder rules: one plan, shown before anything moves; apply runs exactly those steps */
+  ipcMain.handle('rules:plan', async (_e, a: { rule?: unknown; dir?: string }) => {
+    const dir = String(a?.dir ?? '')
+    const rule = cleanRule(a?.rule)
+    if (!path.isAbsolute(dir) || !rule) return { steps: [], total: 0, problem: 'bad rule' }
+    const steps = planRuleFor(rule, dir, await ruleEntries(dir))
+    return { steps: steps.slice(0, 2000), total: steps.length, problem: ruleProblem(rule) }
+  })
+  ipcMain.handle('rules:apply', async (_e, a: { steps?: unknown }) => {
+    const raw = Array.isArray(a?.steps) ? (a.steps as RuleStep[]) : []
+    const steps: RuleStep[] = raw
+      .slice(0, 5000)
+      .filter(
+        (s) =>
+          s &&
+          typeof s.from === 'string' &&
+          path.isAbsolute(s.from) &&
+          (s.action === 'trash' || (typeof s.to === 'string' && path.isAbsolute(s.to)))
+      )
+      .map((s) => ({ action: s.action, from: s.from, to: s.action === 'trash' ? '' : s.to, label: String(s.label ?? '') }))
+    return applySteps(steps, async (p) => {
+      await shell.trashItem(p)
+    })
+  })
   /**
    * `shell.openPath` resolves to '' even when the hand-off failed, so the default app is
    * looked up and spawned directly — the same path «Open with» proves works.
@@ -3457,9 +3609,9 @@ app.whenReady().then(async () => {
       return null
     }
   }
-  ipcMain.handle('apps:list', async (_e, p: string) => {
+  ipcMain.handle('apps:list', async (_e, p: string, all = false, icons = true) => {
     const local = await localForApp(p)
-    return local ? listApps(local) : []
+    return local ? listApps(local, all === true, icons !== false) : []
   })
   ipcMain.handle('apps:openWith', async (_e, a: { path?: string; all?: boolean }) => {
     const local = await localForApp(a?.path ?? '')

@@ -9,7 +9,8 @@
 import { createHash } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { extract } from './archives.ts'
+import { archiveKind, extract, isSevenKind } from './archives.ts'
+import { extractSeven } from './seven.ts'
 import { safeArchiveName } from './zip-archive.ts'
 
 export type ExtractedMember = { path: string } | { error: string }
@@ -84,6 +85,20 @@ export async function extractMemberForView(
   }
   const cached = await fs.stat(target).catch(() => null)
   if (cached?.isFile()) return { path: target }
+
+  // 7z / RAR / ISO: 7-Zip unpacks just this member into the same cache folder the zip path uses
+  const kind = archiveKind(archive)
+  if (isSevenKind(kind)) {
+    try {
+      await extractSeven(archive, dir, inner)
+      const got = await fs.stat(target).catch(() => null)
+      return got?.isFile()
+        ? { path: target }
+        : { error: 'عضو استخراج نشد — ممکن است رمزدار باشد یا 7-Zip نصب نباشد' }
+    } catch (e: any) {
+      return { error: String(e?.message ?? e) }
+    }
+  }
 
   const running = inflight.get(target)
   if (running) return running

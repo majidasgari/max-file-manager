@@ -58,7 +58,7 @@ the UI uses (`name, path, dir, size, mtime, ext, mode, uid, gid, nlink, w, h`).
 | `remote_connections` | – | saved FTP/FTPS/SFTP/S3 connections (no secrets) |
 | `ssh_config` | – | concrete hosts from `~/.ssh/config` |
 | `remote_test` | `id?` / `profile?` | test a saved connection or a draft |
-| `list` | `path`, `hidden?`, `dims?` | entries + `pins`, `labels`, `ratings`, `notes`, `format`, file colours |
+| `list` | `path`, `hidden?`, `dims?`, `limit?`, `offset?` | entries + `pins`, `labels`, `ratings`, `notes`, `format`, file colours; `limit` reads one page and adds `total`/`offset`/`limited` |
 | `dirs` | `path`, `hidden?`, `links?` | child folders only (`links`: include symlinked folders, flagged `link`) |
 | `walk` | `dir`, `pattern?`, `regex?`, `content?`, `exclude[]?`, `cap?` | recursive matches with a budget |
 | `properties` | `path` | mode, owner/group, links, inode, timestamps, image size, mime |
@@ -141,7 +141,9 @@ the UI uses (`name, path, dir, size, mtime, ext, mode, uid, gid, nlink, w, h`).
 | `sort_set` | `dir`, `key`, `asc?` | remembered in `.mfm.json` |
 | `pin_set` | `dir`, `name`, `on` | |
 | `job_start` / `job_pause` / `job_resume` / `job_cancel` / `job_clear` | `kind`, `sources[]`, `dest`, `opts?` / `id` | full transfer control |
-| `undo` | – | undo the last transfer |
+| `undo` | – | undo the last move, rename, folder or file creation |
+| `redo` | – | redo the last undone move or rename (an undone creation cannot come back) |
+| `redo_depth` | – | how many moves/renames can be redone |
 | `sync_apply` | `left`, `right`, `mode`, `deleteExtra?` | legacy one-way helper; re-compares, local deletes go to trash, remote deletes are refused |
 | `sync_run` | `left`, `right`, `mode?`, `compareBy?`, `ignore[]?`, `ignoreRules[]?`, `compress?`, `deleteExtra?`, `dryRun?`, `confirm?`, `useRsync?`, `rsync?`, `encLeft?`, `encRight?`, `versions?` | one run; two-way reports conflicts instead of guessing, rsync is local one-way, remote deletes need `confirm:true` |
 | `sync_job_save` | `job` | create/update a validated job (no secrets) |

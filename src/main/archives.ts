@@ -5,8 +5,10 @@
  * (ustar/pax + gzip/zstd). This file only decides what a path is, collects sources, applies the
  * conflict policy and keeps extraction inside the destination folder.
  *
- * No system tool is spawned: `zip`, `7z`, `rar` and `tar` may not exist on the user's machine, and
- * passwords must never show up in a process list.
+ * No system tool is spawned for ZIP and tar: `zip`, `7z`, `rar` and `tar` may not exist on the user's
+ * machine, and passwords must never show up in a process list. The one exception is reading 7z, RAR
+ * and ISO, which no in-house engine decodes: those go through `seven.ts` (7-Zip with a fixed argv and
+ * `-p-`, so it never prompts and never carries a password), and a missing binary is a plain message.
  */
 import { createWriteStream, promises as fs } from 'node:fs'
 import { Transform } from 'node:stream'
@@ -28,6 +30,7 @@ import {
   type ZipWriteEntry
 } from './zip-archive.ts'
 import { readTarFile, writeTar, type TarItem, type TarWriteEntry } from './tar-archive.ts'
+import { extractSeven, listSeven, testSeven } from './seven.ts'
 
 export { ArchivePasswordError } from './zip-archive.ts'
 
@@ -46,11 +49,28 @@ export const isArchiveEncryption = (v: unknown): v is ArchiveEncryption =>
   v === 'aes256' || v === 'aes192' || v === 'aes128' || v === 'zipcrypto'
 
 /** `null` means "not an archive we open"; the compressed-tar family is explicit about bz2/xz. */
-export type ArchiveKind = 'zip' | 'tar' | 'tar.gz' | 'tar.zst' | 'tar.bz2' | 'tar.xz'
+export type ArchiveKind =
+  | 'zip'
+  | 'tar'
+  | 'tar.gz'
+  | 'tar.zst'
+  | 'tar.bz2'
+  | 'tar.xz'
+  | '7z'
+  | 'rar'
+  | 'iso'
+
+/** Formats the in-house engines do not read: 7-Zip lists and unpacks these when it is installed. */
+export const SEVEN_KINDS: ArchiveKind[] = ['7z', 'rar', 'iso']
+export const isSevenKind = (k: ArchiveKind | null): k is '7z' | 'rar' | 'iso' =>
+  !!k && SEVEN_KINDS.includes(k)
 
 export function archiveKind(file: string): ArchiveKind | null {
   const p = file.toLowerCase()
   if (p.endsWith('.zip') || p.endsWith('.cbz')) return 'zip'
+  if (p.endsWith('.7z') || p.endsWith('.cb7')) return '7z'
+  if (p.endsWith('.rar') || p.endsWith('.cbr')) return 'rar'
+  if (p.endsWith('.iso')) return 'iso'
   if (p.endsWith('.tar')) return 'tar'
   if (p.endsWith('.tar.gz') || p.endsWith('.tgz')) return 'tar.gz'
   if (p.endsWith('.tar.zst') || p.endsWith('.tzst')) return 'tar.zst'
@@ -206,6 +226,23 @@ export async function listArchive(archive: string): Promise<ArchiveListing> {
         capped: false,
         format: 'zip',
         encrypted: z.entries.some((e) => e.encrypted)
+      }
+    }
+    if (isSevenKind(kind)) {
+      // 7z lists 7z/RAR/ISO; when the binary is missing this is a message, not a crash
+      const items = await listSeven(archive)
+      return {
+        entries: items.map<Entry>((i) => ({
+          name: i.name,
+          path: `${archive}!${i.name}`,
+          dir: i.dir,
+          size: i.size,
+          mtime: i.mtime,
+          ext: i.dir ? '' : extOf(i.name)
+        })),
+        capped: false,
+        format: kind,
+        encrypted: items.some((i) => i.encrypted)
       }
     }
     const items = await readTarFile(archive, kind)
@@ -453,6 +490,26 @@ export async function extract(opts: ExtractArchiveOpts): Promise<ExtractResult> 
 
     let plan: Plan[] = []
     let encrypted = false
+
+    // 7z / RAR / ISO: one delegated unpack by 7-Zip, since the in-house engines do not read them
+    if (isSevenKind(kind)) {
+      try {
+        const members = await listSeven(opts.archive)
+        const wanted = selectedSet.size
+          ? members.filter((m) => selectedSet.has(safeArchiveName(m.name) ?? ''))
+          : members
+        await extractSeven(opts.archive, opts.dest, selected.length === 1 ? selected[0] : undefined, {
+          overwrite: conflict === 'overwrite'
+        })
+        done = wanted.filter((m) => !m.dir).length
+        bytes = wanted.reduce((n, m) => n + m.size, 0)
+        skipped = members.length - wanted.length
+        return result()
+      } catch (e: any) {
+        errors.push(String(e?.message ?? e))
+        return result()
+      }
+    }
 
     if (kind === 'zip') {
       const z = await openZip(opts.archive)
@@ -742,6 +799,10 @@ export async function verifyArchive(
         })
       }
       return { ok: errors.length === 0, checked, errors }
+    }
+    if (isSevenKind(kind)) {
+      const t = await testSeven(archive)
+      return t.ok ? { ok: true, checked: t.checked, errors } : { ok: false, checked: 0, errors: [t.error] }
     }
     if (kind === 'tar.bz2' || kind === 'tar.xz') throw new Error('فشرده‌سازی bz2/xz پشتیبانی نمی‌شود')
     const items = await readTarFile(archive, kind)

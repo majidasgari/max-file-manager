@@ -41,6 +41,9 @@ export const CMD_COLOR: Record<CommandId, string> = {
   dupes: 'var(--tb-orange)',
   // navigation and view
   undo: 'var(--tb-grey)',
+  redo: 'var(--tb-grey)',
+  download: 'var(--tb-teal)',
+  rules: 'var(--tb-orange)',
   selectAll: 'var(--tb-blue)',
   refresh: 'var(--tb-green)',
   up: 'var(--tb-blue)',

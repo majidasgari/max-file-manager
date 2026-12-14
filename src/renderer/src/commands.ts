@@ -29,6 +29,9 @@ export type CommandId =
   | 'cloud'
   | 'diff'
   | 'undo'
+  | 'redo'
+  | 'download'
+  | 'rules'
   | 'selectAll'
   | 'filter'
   | 'hidden'
@@ -79,6 +82,9 @@ export const COMMANDS: CommandDef[] = [
   { id: 'cloud', label: 'ابرها…', key: 'Ctrl+Shift+U', group: 'transfer' },
   { id: 'diff', label: 'مقایسهٔ دو فایل', key: 'Ctrl+Shift+Z', group: 'file' },
   { id: 'undo', label: 'واگرد', key: 'Ctrl+Z', group: 'file' },
+  { id: 'redo', label: 'ازنو', key: 'Ctrl+Y', group: 'file' },
+  { id: 'download', label: 'دانلود از اینترنت…', key: 'Ctrl+Shift+J', group: 'transfer' },
+  { id: 'rules', label: 'قاعدهٔ پوشه…', key: 'Ctrl+Alt+R', group: 'file' },
   { id: 'selectAll', label: 'انتخاب همه', key: 'Ctrl+A', group: 'file' },
   { id: 'refresh', label: 'تازه‌سازی', key: 'Ctrl+R', group: 'view' },
   { id: 'up', label: 'پوشهٔ بالاتر', key: 'Backspace', group: 'view' },

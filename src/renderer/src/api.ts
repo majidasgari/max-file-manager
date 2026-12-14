@@ -1,4 +1,6 @@
 import type { ConflictPolicy } from '../../shared/conflict.ts'
+import type { Download } from '../../shared/download.ts'
+import type { Rule, RuleStep } from '../../shared/rules.ts'
 import type { GitPane } from '../../shared/git.ts'
 import type { PortalFilter } from '../../shared/portal-filters.ts'
 import type { ProfileDraft, RemoteProfile } from '../../shared/remote-profile.ts'
@@ -336,12 +338,18 @@ export type Listing = {
   path: string
   parent: string | null
   entries: Entry[]
+  /** names the folder holds; a page may carry fewer (`entries.length < total`) */
+  total?: number
+  /** where this page starts, for the next request */
+  offset?: number
+  /** the folder was read in pages */
+  limited?: boolean
   pins?: string[]
   labels?: Record<string, string>
   ratings?: Record<string, number>
   notes?: Record<string, string>
   format?: {
-    view?: 'list' | 'grid' | 'compact'
+    view?: 'list' | 'grid' | 'compact' | 'columns'
     columns?: string[]
     sortKey?: string
     sortAsc?: boolean
@@ -454,7 +462,7 @@ export type StoredState = {
   hidden?: boolean
   theme?: 'dark' | 'light'
   sort?: { key: string; asc: boolean }
-  view?: 'list' | 'grid' | 'compact'
+  view?: 'list' | 'grid' | 'compact' | 'columns'
   marks?: string[]
   /** custom bookmark titles, keyed by folder path */
   markNames?: Record<string, string>
@@ -479,7 +487,7 @@ export type FolderMeta = {
   ratings?: Record<string, number>
   notes?: Record<string, string>
   format?: {
-    view?: 'list' | 'grid' | 'compact'
+    view?: 'list' | 'grid' | 'compact' | 'columns'
     columns?: string[]
     sortKey?: string
     sortAsc?: boolean
@@ -610,7 +618,12 @@ export type Api = {
     status(): Promise<PortalStatus>
     configure(enabled: boolean): Promise<PortalStatus & { error?: string }>
   }
-  list(dir: string, showHidden: boolean, dims?: boolean): Promise<Listing>
+  list(
+    dir: string,
+    showHidden: boolean,
+    dims?: boolean,
+    page?: { offset: number; limit: number }
+  ): Promise<Listing>
   /** watch the folders on screen; the callback fires when one changes on disk (no polling) */
   watchDirs(dirs: string[]): Promise<boolean>
   onFsChange(cb: (dir: string) => void): () => void
@@ -634,6 +647,12 @@ export type Api = {
   /** inside an archive, «open» unpacks just this member and returns the real file to show */
   archiveExtractOne(archive: string, name: string): Promise<{ path: string } | { error: string }>
   registerHotkey(accel: string): Promise<{ ok: boolean; accel: string }>
+  /** a second global shortcut, kept apart from the Win+E hotkey: the Alt+Space launcher */
+  registerLauncher(accel: string): Promise<{ ok: boolean; accel: string }>
+  /** the second one: a standalone «Quick Look» window for the selected file (Alt+Q by default) */
+  registerQuickLook(accel: string): Promise<{ ok: boolean; accel: string }>
+  onQuickLook(cb: () => void): () => void
+  onLauncher(cb: () => void): () => void
   /** Windows only: hand Win+E to the keyboard-hook helper (or retire it) */
   wineTakeover(on: boolean, autostart?: boolean): Promise<{ ok: boolean; active: boolean; app: string; error?: string }>
   /** 'win32' | 'linux' | 'darwin' — a few settings only exist on one platform */
@@ -901,7 +920,7 @@ export type Api = {
     saveImage(dir: string, name: string, data: Uint8Array): Promise<{ path: string } | { error: string }>
   }
   apps: {
-    list(p: string): Promise<DesktopApp[]>
+    list(p: string, all?: boolean, icons?: boolean): Promise<DesktopApp[]>
     openWith(p: string, all?: boolean): Promise<OpenWithInfo>
     setDefault(p: string, id: string): Promise<{ ok: true } | { error: string }>
     default(p: string): Promise<{ id: string; name: string } | null>
@@ -1032,7 +1051,26 @@ export type Api = {
     /** Ctrl+Q / ⌘Q: quit for real, even when the window is set to hide in the tray */
     quit(): Promise<boolean>
   }
-  undo: { run(): Promise<{ done: number; label: string }>; depth(): Promise<number> }
+  undo: {
+    run(): Promise<{ done: number; label: string }>
+    depth(): Promise<number>
+    redo(): Promise<{ done: number; label: string }>
+    redoDepth(): Promise<number>
+  }
+  /** HTTP(S) downloads: several byte ranges of one file, resumed where they stopped */
+  download: {
+    start(req: { url: string; dir: string; name?: string; lanes?: number }): Promise<Download>
+    pause(id: string): Promise<boolean>
+    resume(id: string): Promise<Download | null>
+    cancel(id: string): Promise<boolean>
+    list(): Promise<Download[]>
+    onUpdate(cb: (d: Download) => void): () => void
+  }
+  /** folder rules: plan first (nothing moves), then apply exactly those steps */
+  rules: {
+    plan(rule: Rule, dir: string): Promise<{ steps: RuleStep[]; total: number; problem: string }>
+    apply(steps: RuleStep[]): Promise<{ done: number; errors: string[]; steps: RuleStep[] }>
+  }
   window: {
     minimize(): Promise<void>
     maximize(): Promise<void>

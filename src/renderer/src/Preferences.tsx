@@ -1,4 +1,5 @@
 import { t } from './i18n.ts'
+import { AboutPage } from './AboutPage'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { api, type SearchProgress } from './api'
 import {
@@ -58,6 +59,7 @@ type Page =
   | 'operations'
   | 'launch'
   | 'advanced'
+  | 'about'
 
 /** Persian stays the key here; the nav translates at render so a language switch applies at once. */
 const PAGES: { id: Page; label: string }[] = [
@@ -77,8 +79,13 @@ const PAGES: { id: Page; label: string }[] = [
   { id: 'cloud', label: 'ابرها' },
   { id: 'operations', label: 'عملیات فایل' },
   { id: 'launch', label: 'راه‌اندازی' },
-  { id: 'advanced', label: 'پیشرفته' }
+  { id: 'advanced', label: 'پیشرفته' },
+  { id: 'about', label: 'دربارهٔ مکس' }
 ]
+
+/** Not a catalogue command: the launcher's own shortcut lives in a preference of its own. */
+const LAUNCHER_KEY_ID = '__launcher'
+const QUICKLOOK_KEY_ID = '__quicklook'
 
 /** Every settings tab keeps its own scroll offset for the life of the window. */
 const PAGE_SCROLL = new Map<Page, number>()
@@ -91,13 +98,13 @@ type Props = {
   searchRoots: string[]
   /** the folder the cloud dialog starts from */
   activeDir: string
+  /** read by the About page: «نسخه ۱.۰.۸» */
+  version: string
   /** open a cloud folder in the active pane and close the settings window */
   onOpenFolder(path: string): void
   /** a cloud run touched local files: the caller reloads the visible panes */
   onCloudChanged(): void
   onChange(patch: Partial<Prefs>): void
-  /** the About sheet lives in the app, this only asks for it */
-  onAbout(): void
   onClose(): void
 }
 
@@ -110,7 +117,7 @@ export function Preferences({
   onOpenFolder,
   onCloudChanged,
   onChange,
-  onAbout,
+  version,
   onClose
 }: Props) {
   const [extInput, setExtInput] = useState('')
@@ -348,7 +355,10 @@ export function Preferences({
       }
       const accel = accelFromEvent(ev)
       if (!accel) return
-      onChange({ shortcuts: { ...prefs.shortcuts, [capturing]: accel } })
+      // the launcher is not a command in the catalogue: its own preference holds its key
+      if (capturing === LAUNCHER_KEY_ID) onChange({ launcherKey: accel })
+      else if (capturing === QUICKLOOK_KEY_ID) onChange({ quickLookKey: accel })
+      else onChange({ shortcuts: { ...prefs.shortcuts, [capturing]: accel } })
       setCapturing(null)
     }
     window.addEventListener('keydown', onKey, true)
@@ -426,11 +436,11 @@ export function Preferences({
             </button>
           ))}
           <span className="spacer" />
-          <button className="prefs-tab" onClick={onAbout}>{t('دربارهٔ مکس')}</button>
           <button className="prefs-tab" onClick={onClose}>{t('بستن')}</button>
         </nav>
 
         <section className="prefs-body" ref={bodyRef}>
+          {page === 'about' && <AboutPage version={version} />}
           {page === 'appearance' && (
             <>
               <div className="pref-group">{t('زبان و ظاهر')}</div>
@@ -656,7 +666,7 @@ export function Preferences({
 
           {page === 'display' && (
             <>
-              {row(t('نمای پیش‌فرض'), null, seg(prefs.view, [{ v: 'grid', label: t('شبکه') }, { v: 'compact', label: t('فشرده') }, { v: 'list', label: t('فهرست') }], 'view'))}
+              {row(t('نمای پیش‌فرض'), null, seg(prefs.view, [{ v: 'grid', label: t('شبکه') }, { v: 'compact', label: t('فشرده') }, { v: 'columns', label: t('ستونی') }, { v: 'list', label: t('فهرست') }], 'view'))}
               {row(
                 t('اندازهٔ کاشی'),
                 t('بندانگشتی و آیکون با کاشی بزرگ می‌شوند'),
@@ -731,6 +741,21 @@ export function Preferences({
                   >
                     {t('پیش‌فرض')}
                   </button>
+                </div>
+              )}
+              {row(
+                t('صفحه‌بندی پوشه‌های بزرگ'),
+                t('در هر بار چند ردیف خوانده و فرستاده شود؛ ۰ یعنی کل پوشه یک‌جا (پوشهٔ بزرگ کند می‌شود)'),
+                <div className="pref-control">
+                  <input
+                    className="pref-input"
+                    dir="ltr"
+                    type="number"
+                    min={0}
+                    step={500}
+                    value={prefs.pageSize}
+                    onChange={(e) => onChange({ pageSize: Number(e.target.value) || 0 })}
+                  />
                 </div>
               )}
               {row(
@@ -988,6 +1013,62 @@ export function Preferences({
 
           {page === 'keys' && (
             <>
+              {/* the launcher's own shortcut: a global one, so it is not in the command list */}
+              <div className="pref-group">{t('لانچر')}</div>
+              <div className="pref-row">
+                <div className="pref-label">
+                  <span>{t('باز کردن لانچر')}</span>
+                  <span className="hint">
+                    {t('سراسری است: پنجره باز نباشد هم کار می‌کند (روی Wayland اگر سیستم اجازه ندهد، فقط وقتی پنجره فعال است)')}
+                  </span>
+                </div>
+                <div className="pref-control">
+                  <button
+                    className={'keycap' + (capturing === LAUNCHER_KEY_ID ? ' live' : '')}
+                    onClick={() => setCapturing(capturing === LAUNCHER_KEY_ID ? null : LAUNCHER_KEY_ID)}
+                  >
+                    {capturing === LAUNCHER_KEY_ID
+                      ? t('کلید را بزن…')
+                      : prefs.launcherKey
+                        ? formatAccel(prefs.launcherKey)
+                        : t('بدون کلید')}
+                  </button>
+                  <button
+                    className="tb"
+                    title={t(t('حذف کلید'))}
+                    onClick={() => onChange({ launcherKey: '' })}
+                  >
+                    <XIcon size={11} />
+                  </button>
+                </div>
+              </div>
+              <div className="pref-row">
+                <div className="pref-label">
+                  <span>{t('پیش‌نمایش سریع (پنجرهٔ جدا)')}</span>
+                  <span className="hint">
+                    {t('فایل انتخاب‌شده را در پنجرهٔ مستقل خودش باز می‌کند؛ Space فقط وقتی پنجره فعال است')}
+                  </span>
+                </div>
+                <div className="pref-control">
+                  <button
+                    className={'keycap' + (capturing === QUICKLOOK_KEY_ID ? ' live' : '')}
+                    onClick={() => setCapturing(capturing === QUICKLOOK_KEY_ID ? null : QUICKLOOK_KEY_ID)}
+                  >
+                    {capturing === QUICKLOOK_KEY_ID
+                      ? t('کلید را بزن…')
+                      : prefs.quickLookKey
+                        ? formatAccel(prefs.quickLookKey)
+                        : t('بدون کلید')}
+                  </button>
+                  <button
+                    className="tb"
+                    title={t(t('حذف کلید'))}
+                    onClick={() => onChange({ quickLookKey: '' })}
+                  >
+                    <XIcon size={11} />
+                  </button>
+                </div>
+              </div>
               {conflicts.length > 0 && (
                 <div className="warn">
                   {t('تعارض:')} {conflicts.map((id) => labelOf(COMMAND_BY_ID[id]) || id).join(t(' ، '))} —{' '}
