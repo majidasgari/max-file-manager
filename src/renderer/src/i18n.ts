@@ -1492,6 +1492,7 @@ const EN: Record<string, string> = {
   'یک/دو پنجره': 'One/two panes',
   'پنجره': 'Window',
   'نوار آدرس': 'Address bar',
+  'ویرایش مسیر (Ctrl+L)': 'Edit path (Ctrl+L)',
   'قرمز': 'Red',
   'نارنجی': 'Orange',
   'زرد': 'Yellow', 'صورتی': 'Pink', 'خاکستری': 'Grey',

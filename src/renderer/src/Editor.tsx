@@ -270,7 +270,7 @@ export function Editor({
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
       // the pane's address field shares the window: Esc there cancels the address, not the editor
-      if ((ev.target as HTMLElement | null)?.closest('.addr-edit')) return
+      if (ev.target instanceof Element && ev.target.closest('.addr-edit')) return
       if (ev.key === 'Escape') {
         ev.preventDefault()
         onClose()

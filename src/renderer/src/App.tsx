@@ -43,7 +43,7 @@ const DockEpub = lazy(() => import('./StandaloneEpub').then((m) => ({ default: m
 // the playlist/transport panel is the same component the side preview uses; one chunk, two homes
 const DockMusic = lazy(() => import('./MusicPlayer').then((m) => ({ default: m.MusicPlayer })))
 
-type DockKind = 'pdf' | 'office' | 'code' | 'epub' | 'text' | 'media' | 'music'
+type DockKind = 'pdf' | 'office' | 'code' | 'epub' | 'text' | 'media' | 'music' | 'gallery'
 import { Preferences } from './Preferences'
 import {
   COLUMNS,
@@ -418,7 +418,13 @@ export default function App() {
   const [previewOn, setPreviewOn] = useState(false)
   const [previewPath, setPreviewPath] = useState<string | null>(null)
   /** a document viewer docked in the side panel (prefs.inlineViewers) instead of its own window */
-  const [dockDoc, setDockDoc] = useState<{ path: string; kind: DockKind; pane: number } | null>(null)
+  const [dockDoc, setDockDoc] = useState<{
+    path: string
+    kind: DockKind
+    pane: number
+    /** the open gallery's snapshot, so flipping images never rebuilds the list */
+    images?: Entry[]
+  } | null>(null)
   const [editor, setEditor] = useState<string | null>(null)
   const [editorMax, setEditorMax] = useState(false)
   const [palette, setPalette] = useState<{ id: string; name: string; color: string }[]>([])
@@ -2171,8 +2177,8 @@ export default function App() {
    * A document in the pane itself (the inline-viewers preference): the file list of that pane is
    * replaced by the viewer/editor and its back button returns to the list untouched.
    */
-  const openDock = (kind: DockKind, p: string, pane = active) => {
-    setDockDoc({ kind, path: p, pane })
+  const openDock = (kind: DockKind, p: string, pane = active, images?: Entry[]) => {
+    setDockDoc({ kind, path: p, pane, ...(images ? { images } : {}) })
     setGallery(null)
     setEditor(null)
     setEditorMax(false)
@@ -4394,7 +4400,13 @@ export default function App() {
     const images = imagesOf(i)
     if (!images.length) return
     const start = path ?? panes?.[i].sel[0] ?? images[0].path
-    setGallery({ images, start: images.some((x) => x.path === start) ? start : images[0].path })
+    const found = images.some((x) => x.path === start) ? start : images[0].path
+    // in inline mode the gallery is one of the pane's viewers, like the editor and the readers
+    if (prefs.inlineViewers) {
+      openDock('gallery', found, i, images)
+      return
+    }
+    setGallery({ images, start: found })
   }
 
   const navPreviewImage = (target: number, delta: number) => {
@@ -5315,6 +5327,32 @@ export default function App() {
         <DockEpub path={dockDoc.path} theme={theme} docked onClose={() => setDockDoc(null)} />
       ) : dockDoc.kind === 'music' ? (
         <DockMusic docked onClose={() => setDockDoc(null)} onNote={setNote} />
+      ) : dockDoc.kind === 'gallery' ? (
+        <Gallery
+          images={dockDoc.images ?? []}
+          startPath={dockDoc.path}
+          fullscreen={fullscreen}
+          inline
+          onSaved={setNote}
+          onChanged={reloadAll}
+          slideshowSec={prefs.slideshowSec}
+          loop={prefs.galleryLoop}
+          imageFormat={prefs.imageFormat}
+          imageQuality={prefs.imageQuality}
+          chrome={chrome}
+          titlebarButtons={prefs.titlebarButtons}
+          titlebarSide={prefs.titlebarSide}
+          infoOpen={prefs.galleryInfo}
+          onInfoToggle={(open) => updatePrefs({ galleryInfo: open })}
+          onFullscreen={() => void toggleFullscreen()}
+          onClose={() => {
+            setDockDoc(null)
+            if (fullscreen) void toggleFullscreen()
+          }}
+          onCurrentPath={(p) =>
+            setDockDoc((d) => (d && d.kind === 'gallery' && d.path !== p ? { ...d, path: p } : d))
+          }
+        />
       ) : dockDoc.kind === 'media' ? (
         <PreviewPanel
           entry={entryOf(dockDoc.pane, dockDoc.path) ?? null}

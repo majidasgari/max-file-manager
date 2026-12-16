@@ -844,6 +844,11 @@ export function Pane(props: Props) {
         <button className="tb" title={t(t('نوسازی (Ctrl+R)'))} onClick={props.onRefresh}>
           <RefreshIcon />
         </button>
+        {addrEdit === null && (
+          <button className="tb" title={t('ویرایش مسیر (Ctrl+L)')} onClick={() => startAddrEdit()}>
+            <RenameIcon />
+          </button>
+        )}
         {addrEdit === null ? (
           <div className="crumbs" ref={crumbsRef}>
             {crumbs(cur).map((c) => (

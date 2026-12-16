@@ -45,6 +45,10 @@ type Props = {
   onInfoToggle(open: boolean): void
   /** the gallery is in this window, not a window of its own: the header needs a way back */
   back?: boolean
+  /** sits inside a pane's body: the window already has its own title-bar buttons */
+  inline?: boolean
+  /** the inline gallery reports flips so the pane's file crumb follows the open image */
+  onCurrentPath?(path: string): void
 }
 
 export type ImageFormat = 'png' | 'jpeg' | 'webp'
@@ -76,6 +80,8 @@ export function Gallery({
   infoOpen,
   onInfoToggle,
   back = false,
+  inline = false,
+  onCurrentPath,
   onClose,
   onFullscreen,
   onSaved,
@@ -118,6 +124,13 @@ export function Gallery({
     // `scrollIntoView` handles the RTL strip correctly (scrollLeft is negative there)
     activeThumb.current?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'auto' })
   }, [at, strip.length])
+
+  // the inline pane's file crumb follows whichever image is showing
+  const currentPathCb = useRef(onCurrentPath)
+  currentPathCb.current = onCurrentPath
+  useEffect(() => {
+    if (cur?.path) currentPathCb.current?.(cur.path)
+  }, [cur?.path])
 
   const resetView = () => {
     setZoom(1)
@@ -394,6 +407,8 @@ export function Gallery({
     const onKey = (e: KeyboardEvent) => {
       // a picker menu (e.g. wallpaper fill mode) owns the keyboard while it is open
       if (document.querySelector('.ctx')) return
+      // the pane's address field shares the window: its keys belong to the field
+      if (e.target instanceof Element && e.target.closest('.addr-edit')) return
       if (e.key === 'Escape') {
         if (cropping) {
           setCropping(false)
@@ -570,7 +585,7 @@ export function Gallery({
         <button className="tb" title={t(t('تمام‌صفحه (F)'))} onClick={onFullscreen}>
           {fullscreen ? <RestoreIcon /> : <MaximizeIcon />}
         </button>
-        {chrome.customTitlebar && (
+        {chrome.customTitlebar && !inline && (
           <WindowButtons
             theme={titlebarButtons}
             side={titlebarSide}
