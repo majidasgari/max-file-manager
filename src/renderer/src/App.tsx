@@ -1733,6 +1733,16 @@ export default function App() {
 
   const up = (i: number) => {
     const pane = panes?.[i]
+    // an inline viewer/editor stands in front of its folder's list: «up» from a document means
+    // leaving the document and showing the folder it lives in, with the file selected again — not
+    // the folder above that one
+    if (dockDoc && dockDoc.pane === i) {
+      const file = dockDoc.path
+      setDockDoc(null)
+      const dir = dirOf(file)
+      if (dir) locateInPane(i, dir, file)
+      return
+    }
     if (pane?.archive) {
       // Inside an archive the "parent" is the folder above the open one; at its root it is the
       // folder that holds the archive, not the folder above the tab.
