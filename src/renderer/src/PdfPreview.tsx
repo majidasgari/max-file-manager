@@ -23,6 +23,8 @@ type Props = {
   readOnly?: boolean
   className?: string
   style?: React.CSSProperties
+  /** the app's effective theme: the viewer's chrome and pages follow it */
+  theme?: 'dark' | 'light'
   /** changes when the file on disk changes: re-read it and keep the reader's place */
   stamp?: string | number
 }
@@ -31,7 +33,7 @@ type Props = {
  * The PDF module in its small, read-only form: the same EmbedPDF/PDFium viewer the editor window
  * uses, for the side preview and the markdown editor's split pane.
  */
-export function PdfPreview({ path, bytes: given, readOnly = true, className, style, stamp }: Props) {
+export function PdfPreview({ path, bytes: given, readOnly = true, className, style, theme = 'light', stamp }: Props) {
   const [bytes, setBytes] = useState<Uint8Array | null>(given ?? null)
   const [err, setErr] = useState('')
   const viewer = useRef<ViewerApi | null>(null)
@@ -114,8 +116,8 @@ export function PdfPreview({ path, bytes: given, readOnly = true, className, sty
 
   const config = useMemo<ViewerConfig | null>(() => {
     if (!bytes) return null
-    return { src: bytes, locale: getLang() === 'fa' ? 'fa' : 'en', readOnly }
-  }, [bytes, readOnly])
+    return { src: bytes, locale: getLang() === 'fa' ? 'fa' : 'en', readOnly, theme }
+  }, [bytes, readOnly, theme])
 
   return (
     <div className={'pdf-preview' + (className ? ' ' + className : '')} style={style}>

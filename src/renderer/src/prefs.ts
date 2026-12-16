@@ -89,6 +89,13 @@ export type Prefs = {
   codeEditor: boolean
   /** the optional foliate EPUB reader (its own window) */
   epubReader: boolean
+  /** reading look, kept from the reader's own settings panel */
+  epubFont: string
+  /** 0 keeps the book's own size/spacing/margins */
+  epubSize: number
+  epubLine: number
+  epubMargin: number
+  epubJustify: boolean
   /** open every document viewer/editor inside the file manager window instead of its own */
   inlineViewers: boolean
   columns: ColId[]
@@ -374,6 +381,11 @@ export const DEFAULTS: Prefs = {
   csvEditor: false,
   codeEditor: false,
   epubReader: false,
+  epubFont: '',
+  epubSize: 0,
+  epubLine: 0,
+  epubMargin: 0,
+  epubJustify: false,
   inlineViewers: false,
   columns: ['type', 'size', 'date'],
   colWidths: {},
@@ -761,6 +773,18 @@ export function mergePrefs(
     csvEditor: p.csvEditor === true,
     codeEditor: p.codeEditor === true,
     epubReader: p.epubReader === true,
+    epubFont: typeof p.epubFont === 'string' ? p.epubFont.slice(0, 120) : '',
+    epubSize:
+      typeof p.epubSize === 'number' && p.epubSize >= 12 && p.epubSize <= 36
+        ? Math.round(p.epubSize)
+        : 0,
+    epubLine:
+      typeof p.epubLine === 'number' && p.epubLine >= 1.2 && p.epubLine <= 2.4 ? p.epubLine : 0,
+    epubMargin:
+      typeof p.epubMargin === 'number' && p.epubMargin >= 0 && p.epubMargin <= 80
+        ? Math.round(p.epubMargin)
+        : 0,
+    epubJustify: p.epubJustify === true,
     inlineViewers: p.inlineViewers === true,
     pdfSplit:
       typeof p.pdfSplit === 'number' && Number.isFinite(p.pdfSplit)

@@ -30,6 +30,35 @@ import {
  * Playlist and transport, drawn in the preview panel. It only drives `music.ts`: the `<audio>` lives
  * there, so closing the pane keeps the sound going.
  */
+/**
+ * The collapsed bar for live playback while the full player is not on screen: closing the
+ * inline panel leaves the <audio> running, so this is where pause/skip/stop and reopen live.
+ */
+export function MusicMini({ fullOpen, onOpen }: { fullOpen: boolean; onOpen(): void }) {
+  const m = useSyncExternalStore(subscribeMusic, musicState)
+  if (fullOpen || !m.open || m.index < 0) return null
+  const now = baseName(m.items[m.index] ?? '')
+  return (
+    <div className="music-mini">
+      <button className="tb" title={t('قطعهٔ قبلی')} onClick={() => stepMusic(-1)}>
+        <RewindIcon />
+      </button>
+      <button className="tb" title={m.playing ? t('توقف') : t('پخش')} onClick={toggleMusic}>
+        {m.playing ? <PauseIcon /> : <PlayIcon />}
+      </button>
+      <button className="tb" title={t('قطعهٔ بعدی')} onClick={() => stepMusic(1)}>
+        <ForwardIcon />
+      </button>
+      <button className="music-mini-now" dir="auto" title={now} onClick={onOpen}>
+        {now || t('پلی‌لیست خالی است')}
+      </button>
+      <button className="tb" title={t('بستن پخش‌کننده')} onClick={closeMusic}>
+        <XIcon size={12} />
+      </button>
+    </div>
+  )
+}
+
 export function MusicPlayer({
   onNote,
   docked = false,

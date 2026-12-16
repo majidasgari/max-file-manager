@@ -13,6 +13,7 @@ import { PropertiesDialog } from './PropertiesDialog'
 import { clearDragPaths, dragOutPaths, lastDragPaths, releaseDragOut } from './drag'
 import { dragLog } from './draglog'
 import { JobsBar } from './JobsBar'
+import { MusicMini } from './MusicPlayer'
 import { ProgressDialog } from './ProgressDialog'
 import { isLiveJob } from './JobCard'
 import { progressFilesLabel, progressPercent } from './cloud-view'
@@ -726,8 +727,14 @@ export default function App() {
   }, [prefs.rememberFolderView])
 
   useEffect(() => {
-    // a standalone viewer/editor window changed a preference: adopt it instead of overwriting it
-    return api.state.onPrefsPatch((patch) => updatePrefs(patch as Partial<Prefs>))
+    // A viewer/editor changed a preference: adopt it as the base for later updates, but never
+    // persist it again — main already stored it, and a stale copy here would overwrite the
+    // changes a reader made a moment earlier.
+    return api.state.onPrefsPatch((patch) => {
+      const next = { ...prefsRef.current, ...(patch as Partial<Prefs>) }
+      prefsRef.current = next
+      setPrefs(next)
+    })
   }, [])
 
   useEffect(() => {
@@ -5291,7 +5298,7 @@ export default function App() {
       ) : dockDoc.kind === 'code' ? (
         <DockCode path={dockDoc.path} docked onClose={() => setDockDoc(null)} />
       ) : dockDoc.kind === 'epub' ? (
-        <DockEpub path={dockDoc.path} docked onClose={() => setDockDoc(null)} />
+        <DockEpub path={dockDoc.path} theme={theme} docked onClose={() => setDockDoc(null)} />
       ) : dockDoc.kind === 'music' ? (
         <DockMusic docked onClose={() => setDockDoc(null)} onNote={setNote} />
       ) : dockDoc.kind === 'media' ? (
@@ -5393,6 +5400,21 @@ export default function App() {
   const runBarCommand = (id: CommandId, anchor?: { x: number; y: number }) => {
     if (id === 'newItem') openNewMenu(anchor)
     else RUN[id]?.()
+  }
+  // the full panel is either the inline dock or the preview panel's music mode
+  const musicFullOpen =
+    dockDoc?.kind === 'music' ||
+    (!dockDoc && !editor && !editorMax && !gallery && !settingsOpen && previewOn && musicState().open)
+  const reopenMusic = () => {
+    openMusicPanel()
+    const m = musicState()
+    const p = m.items[m.index] ?? m.items[0]
+    if (prefs.inlineViewers && p) {
+      openDock('music', p, active)
+      return
+    }
+    if (editor) setEditor(null)
+    setPreviewOn(true)
   }
 
   return (
@@ -6137,6 +6159,8 @@ export default function App() {
           }}
         />
       )}
+
+      <MusicMini fullOpen={musicFullOpen} onOpen={reopenMusic} />
 
       <footer className="status">
         <span>

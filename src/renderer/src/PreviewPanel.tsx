@@ -266,6 +266,7 @@ export function PreviewPanel({
                   key={entry.path}
                   path={entry.path}
                   stamp={`${entry.mtime}:${entry.size}`}
+                  theme={theme}
                   readOnly
                 />
               ) : (

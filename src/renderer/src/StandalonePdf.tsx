@@ -135,11 +135,19 @@ export function StandalonePdf({
     []
   )
 
+  const theme =
+    prefs?.theme === 'system'
+      ? window.matchMedia?.('(prefers-color-scheme: dark)').matches
+        ? 'dark'
+        : 'light'
+      : (prefs?.theme ?? 'light')
+
   const config = useMemo<ViewerConfig | null>(() => {
     if (!bytes) return null
     return {
       src: bytes,
       locale: prefs?.lang === 'fa' ? 'fa' : 'en',
+      theme,
       warnBeforeLeaving: false,
       onDocumentChange: (id) => {
         documentId.current = id
@@ -157,7 +165,7 @@ export function StandalonePdf({
       ],
       layout: (layout) => layout.replace('document:download', 'mfm:pdf-save')
     }
-  }, [bytes, prefs?.lang, write])
+  }, [bytes, prefs?.lang, theme, write])
 
   return (
     <div className={'pdfwin' + (docked ? ' docked' : '')}>

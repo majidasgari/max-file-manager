@@ -508,6 +508,7 @@ export function Editor({
                 path={pdfOut}
                 bytes={pdfBytes}
                 readOnly
+                theme={theme}
                 style={{ flex: `0 0 ${Math.round(pdfSplit * 100)}%`, minWidth: 220 }}
               />
             </>
