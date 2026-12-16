@@ -20,6 +20,7 @@ import {
   constants as fsConstants,
   existsSync,
   readFileSync,
+  statSync,
   writeFileSync,
   watch as fsWatch,
   promises as fs
@@ -117,6 +118,7 @@ import {
   type AudioWriteRequest
 } from './audioTags.ts'
 import { execFile } from 'node:child_process'
+import { spawnRevealWatcher } from './reveal-shell.ts'
 import { clearThumbs, thumbFor } from './thumbs.ts'
 import { RAW_IMAGE_MAX_BYTES, rawImageType } from './image-mime.ts'
 import {
@@ -348,16 +350,32 @@ const portalOnly = process.argv.includes('--portal-backend')
 
 // macOS hands "open this folder" over as an Apple event, not argv; queue it until the window exists
 const pendingOpens: string[] = []
+const pendingReveals: string[] = []
+let rendererReady = false
+
+/**
+ * Deliver a path to the main window, queueing it while the window/renderer is still starting.
+ * Paths from outside are the only callers that also ask to raise the window: a file manager that
+ * is already open must come forward instead of quietly changing behind the browser.
+ */
+function sendToMainWindow(
+  channel: 'app:open-path' | 'app:reveal-path',
+  p: string,
+  raise = true
+): void {
+  if (typeof p !== 'string' || !path.isAbsolute(p)) return
+  if (!win || win.isDestroyed() || !rendererReady) {
+    ;(channel === 'app:open-path' ? pendingOpens : pendingReveals).push(p)
+    if (raise && win && !win.isDestroyed()) forceForeground(win, true)
+    return
+  }
+  if (raise) forceForeground(win, true)
+  win.webContents.send(channel, p)
+}
+
 app.on('open-file', (e, p) => {
   e.preventDefault()
-  if (win && !win.isDestroyed()) {
-    if (win.isMinimized()) win.restore()
-    win.show()
-    win.focus()
-    win.webContents.send('app:open-path', p)
-  } else {
-    pendingOpens.push(p)
-  }
+  sendToMainWindow('app:open-path', p, true)
 })
 
 // single instance: a second launch focuses the window and opens the path it was given.
@@ -378,9 +396,14 @@ if (bootPrefs.singleInstance !== false && !process.env['SMOKE_SHOT'] && !portalO
       openShellNamespace(target.value)
       return
     }
-    if (!win || portalOnly) return
-    forceForeground(win, true)
-    if (target) win.webContents.send('app:open-path', target.value)
+    if (portalOnly) return
+    if (target) {
+      if (target.kind === 'path') watchFolderReveal(target.value)
+      forceForeground(win, true)
+      sendToMainWindow('app:open-path', target.value, true)
+    } else if (win) {
+      forceForeground(win, true)
+    }
   })
 }
 
@@ -394,6 +417,50 @@ if (incoming?.kind === 'shell') {
   openShellNamespace(incoming.value)
   process.exit(0)
 }
+
+/** Where MfmReveal.exe lives: packaged next to the other helpers, in dev under out/main. */
+function revealHelperPath(): string {
+  const candidates = [
+    path.join(process.resourcesPath ?? '', 'MfmReveal.exe'),
+    path.join(__dirname, 'MfmReveal.exe'),
+    path.join(app.getAppPath(), 'out', 'main', 'MfmReveal.exe')
+  ]
+  return candidates.find((p) => p && existsSync(p)) ?? ''
+}
+
+function isDirectorySync(p: string): boolean {
+  try {
+    return statSync(p).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Chrome/Electron's «Show in folder» (SHOpenFolderAndSelectItems) first runs the folder's default
+ * verb and then selects the file through a registered shell window. The folder verb gives this app
+ * only the folder, so on Windows a hidden helper registers that shell window for the folder; when
+ * the shell calls SelectItem on it, the helper prints the selected file and the renderer selects
+ * and scrolls to it. A short-lived best-effort sidecar: if the helper is missing, folder opens
+ * still work, only without the file being selected.
+ */
+function watchFolderReveal(folder: string): void {
+  if (process.platform !== 'win32' || portalOnly || process.env['SMOKE_SHOT']) return
+  if (!folder || !path.isAbsolute(folder) || !isDirectorySync(folder)) return
+  const helper = revealHelperPath()
+  if (!helper) return
+  spawnRevealWatcher({
+    helper,
+    folder,
+    onPath: (p) => {
+      launchTrace(`reveal selected folder=${folder} file=${p}`)
+      sendToMainWindow('app:reveal-path', p, true)
+    }
+  })
+}
+
+// cold start from the shell: spawn the stand-in as early as possible (before the window loads)
+if (firstPath) watchFolderReveal(firstPath)
 
 /** Sizes/mtimes need one stat per file; chunked so a 10k-file folder can't exhaust fds. */
 async function fillStats(entries: Entry[]): Promise<void> {
@@ -1376,6 +1443,15 @@ function createWindow(): BrowserWindow {
     // up in front of the app that asked for it, not just open
     forceForeground(w, true)
     if (saved?.maximized) w.maximize()
+  })
+  w.webContents.on('did-finish-load', () => {
+    if (win !== w) return
+    rendererReady = true
+    for (const p of pendingOpens.splice(0)) w.webContents.send('app:open-path', p)
+    for (const p of pendingReveals.splice(0)) w.webContents.send('app:reveal-path', p)
+  })
+  w.on('closed', () => {
+    if (win === w) rendererReady = false
   })
   let boundsTimer: NodeJS.Timeout | null = null
   const remember = () => {
@@ -4073,14 +4149,6 @@ app.whenReady().then(async () => {
     void migrateWindowsShellRegistration().catch((e) =>
       console.error('MFM shell registration cleanup:', e instanceof Error ? e.message : String(e))
     )
-  }
-
-  const opens = pendingOpens.length ? [...pendingOpens] : firstPath ? [firstPath] : []
-  pendingOpens.length = 0
-  if (opens.length && win) {
-    win.webContents.once('did-finish-load', () => {
-      for (const p of opens) win?.webContents.send('app:open-path', p)
-    })
   }
 
   // SMOKE_SHOT=<file.png> renders the window once, saves a screenshot and quits; SMOKE_JS drives the UI first.

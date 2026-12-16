@@ -59,6 +59,9 @@ win:
     # thread so a second launch from the shell can take the foreground back.
     - from: out/main/MfmActivate.exe
       to: MfmActivate.exe
+    # «Show in folder» stand-in for SHOpenFolderAndSelectItems (see src/main/win-reveal/Reveal.cs)
+    - from: out/main/MfmReveal.exe
+      to: MfmReveal.exe
 mac:
   target:
     - dmg

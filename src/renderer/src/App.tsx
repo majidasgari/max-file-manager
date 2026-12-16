@@ -484,6 +484,12 @@ export default function App() {
   const [booted, setBooted] = useState(false)
   /** a path from the shell or a second launch, kept until the restored session is ready */
   const [openTarget, setOpenTarget] = useState<string | null>(null)
+  /** Windows «Show in folder»: select and reveal this file once the session has loaded */
+  const [revealTarget, setRevealTarget] = useState<{ path: string; tick: number } | null>(null)
+  /** the last revealed file, so a late launch-path folder does not overwrite its selection */
+  const lastReveal = useRef<{ path: string; at: number } | null>(null)
+  /** invalidates an in-flight folder open when a reveal for the same folder arrives */
+  const openIntent = useRef(0)
   /** kind → icon file of the desktop icon theme (Pure first); empty means line glyphs */
   const [iconSet, setIconSet] = useState<Record<string, string>>({})
   const filterEls = useRef<(HTMLInputElement | null)[]>([])
@@ -866,7 +872,10 @@ export default function App() {
       if (p.startup === 'thisPc') setDrivesPageOpen(true)
       // the launcher's path must win over the restored session; apply it only after boot settles
       void api.app.launchPath().then((p) => {
-        if (p) setOpenTarget(p)
+        if (!p) return
+        const r = lastReveal.current
+        if (r && Date.now() - r.at < 8000 && isSamePath(dirOf(r.path), p)) return
+        setOpenTarget(p)
       })
       setBooted(true)
     })
@@ -877,15 +886,32 @@ export default function App() {
     return api.app.onOpenPath((p) => setOpenTarget(p))
   }, [])
 
+  // Windows «Show in folder»: the shell handler only gives the folder; the stand-in helper
+  // reports the selected file a moment later, which wins over the folder open and reveals it.
+  useEffect(() => {
+    return api.app.onRevealPath((p) => {
+      lastReveal.current = { path: p, at: Date.now() }
+      openIntent.current++
+      const parent = dirOf(p)
+      if (parent) setOpenTarget((cur) => (cur && isSamePath(cur, parent) ? null : cur))
+      setRevealTarget((cur) => ({ path: p, tick: (cur?.tick ?? 0) + 1 }))
+    })
+  }, [])
+
   // apply the launch path after the session has loaded, so restoring the old tabs cannot win
   useEffect(() => {
     if (!openTarget || !booted || !panes) return
     const p = openTarget
     setOpenTarget(null)
+    const seq = ++openIntent.current
     void api
       .list(p, prefs.showHidden, prefs.columns.includes('dims'))
-      .then((l) => go(active, l.path))
+      .then((l) => {
+        if (openIntent.current !== seq) return
+        go(active, l.path)
+      })
       .catch(() => {
+        if (openIntent.current !== seq) return
         // it was a file: show its folder and select it, the way a file manager should
         const parent = dirOf(p)
         if (!parent) return
@@ -893,6 +919,18 @@ export default function App() {
         if (prefs.doubleClick === 'preview') setPreviewPath(p)
       })
   }, [openTarget, booted, panes, active, prefs.showHidden, prefs.columns, prefs.doubleClick])
+
+  // Windows «Show in folder»: locate the file reported by the shell stand-in, select it and
+  // scroll it into view even if a folder open for the same parent was still loading.
+  useEffect(() => {
+    if (!revealTarget || !booted || !panes) return
+    const p = revealTarget.path
+    setRevealTarget(null)
+    const parent = dirOf(p)
+    if (!parent) return
+    openIntent.current++
+    locateInPane(active, parent, p)
+  }, [revealTarget, booted, panes, active, prefs.showHidden, prefs.columns])
 
   /**
    * Cloud state is pushed from main: a run changes files behind the pane's back, so a finished run
@@ -1365,7 +1403,7 @@ export default function App() {
         paged &&
         want &&
         (listing.total ?? 0) > listing.entries.length &&
-        !listing.entries.some((e) => e.path === want)
+        !listing.entries.some((e) => isSamePath(e.path, want))
       ) {
         listing = await api.list(dir, hidden, dims, undefined)
         if (loadSeq.current[i] !== seq) return
@@ -1373,12 +1411,21 @@ export default function App() {
       // A stored view is only honored while the user wants folder views remembered.
       const stored = (listing.format as FolderView | null) ?? null
       const fmt = stored ? folderFormatFor(stored, prefs.rememberFolderView) : null
-      const entries = listing.entries.filter(
+      let entries = listing.entries.filter(
         (e) => e.forceShow || !isIgnoredName(e.name, prefs.ignoreFiles)
       )
+      // A reveal/locate target that is hidden or matched by an ignore rule must still be shown:
+      // read the folder without the filters for that one missing entry and append it.
+      if (want && !entries.some((e) => isSamePath(e.path, want))) {
+        const full = await api.list(dir, true, dims, undefined).catch(() => null)
+        if (loadSeq.current[i] !== seq) return
+        const hit = full?.entries.find((e) => isSamePath(e.path, want))
+        if (hit) entries = [...entries, hit]
+      }
       // the folder we came out of gets the cursor back, when it exists in this listing
       if (want) delete selectAfterLoad.current[i]
-      const back = want && entries.some((e) => e.path === want) ? want : null
+      const found = want ? entries.find((e) => isSamePath(e.path, want)) : null
+      const back = found ? found.path : null
       setPanes(
         (p) =>
           p &&
@@ -1616,17 +1663,27 @@ export default function App() {
 
   const locateInPane = (i: number, dir: string, selectPath: string | null) => {
     setDrivesPageOpen(false)
+    setGallery(null)
+    // the target must be visible in the list, not hidden behind a full-window gallery/inline viewer
+    setDockDoc((d) => (d && d.pane === i ? null : d))
     // the folder that is already open reloads in place: `load` is what selects the row and
     // scrolls to it (the old timer guessed when the listing would land and nothing scrolled)
-    if (panes && tabOf(panes[i]) === dir) {
-      if (!selectPath && !panes[i].virtual && !panes[i].archive) return
+    if (panes && isSamePath(tabOf(panes[i]), dir)) {
+      if (!selectPath && !panes[i].virtual && !panes[i].archive && !panes[i].preview) return
       selectAfterLoad.current[i] = selectPath
       setPanes(
         (p) =>
           p &&
-          patch(p, i, { filter: '', virtual: null, results: null, archive: null, archiveDir: '' })
+          patch(p, i, {
+            filter: '',
+            virtual: null,
+            results: null,
+            archive: null,
+            archiveDir: '',
+            preview: null
+          })
       )
-      void load(i, dir, true)
+      void load(i, tabOf(panes[i]), true)
       return
     }
     go(i, dir)

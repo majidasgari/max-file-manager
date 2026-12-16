@@ -3,7 +3,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import type { GitView } from '../../shared/git.ts'
 import { api, type Entry, type Listing } from './api'
 import { dragOutPaths, holdDragOut, keepDragPaths, pathsOf, releaseDragOut } from './drag'
-import { dropDestFor } from './drop.ts'
+import { dropDestFor, isSamePath } from './drop.ts'
 import { dragLog } from './draglog'
 import type { ColId } from './prefs'
 import {
@@ -565,7 +565,7 @@ export function Pane(props: Props) {
     const el = listRef.current
     const t = props.reveal
     if (!el || !t) return
-    const idx = entries.findIndex((e) => e.path === t.path)
+    const idx = entries.findIndex((e) => isSamePath(e.path, t.path))
     if (idx < 0) return
     const block = blocks.find((b) => idx >= b.startIdx && idx < b.startIdx + b.entries.length)
     if (!block) return
@@ -575,6 +575,8 @@ export function Pane(props: Props) {
     const h = view === 'list' ? ROW : itemH
     if (top < el.scrollTop) el.scrollTop = top
     else if (top + h > el.scrollTop + el.clientHeight) el.scrollTop = top + h - el.clientHeight
+    // keep the windowed range in step with the scroll we just set, not only the next scroll event
+    setScrollTop(el.scrollTop)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.reveal?.tick])
 

@@ -1050,6 +1050,8 @@ export type Api = {
   }
   app: {
     onOpenPath(cb: (p: string) => void): () => void
+    /** Windows «Show in folder»: select and reveal this file in its folder */
+    onRevealPath(cb: (p: string) => void): () => void
     /** macOS Edit menu accelerator with no text field focused: run the app's file command */
     onEditCommand(cb: (id: string) => void): () => void
     /** the path the process was launched with (null when started normally) */

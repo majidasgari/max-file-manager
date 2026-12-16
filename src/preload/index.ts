@@ -8,6 +8,23 @@ ipcRenderer.on('mcp:ui', (_e, msg) => {
   else uiQueue.push(msg)
 })
 
+// Shell launches («Show in folder», a second launch) can arrive before React mounts its listener;
+// buffer them here until the app subscribes instead of dropping the path on the floor.
+let openPathListener: ((p: string) => void) | null = null
+const openPathQueue: string[] = []
+ipcRenderer.on('app:open-path', (_e, p) => {
+  if (typeof p !== 'string') return
+  if (openPathListener) openPathListener(p)
+  else openPathQueue.push(p)
+})
+let revealPathListener: ((p: string) => void) | null = null
+const revealPathQueue: string[] = []
+ipcRenderer.on('app:reveal-path', (_e, p) => {
+  if (typeof p !== 'string') return
+  if (revealPathListener) revealPathListener(p)
+  else revealPathQueue.push(p)
+})
+
 // The music window may mount after the main window's first push; keep the latest state here.
 let musicStateListener: ((state: unknown) => void) | null = null
 let lastMusicState: unknown = null
@@ -379,9 +396,18 @@ contextBridge.exposeInMainWorld('api', {
   },
   app: {
     onOpenPath: (cb: (p: string) => void) => {
-      const fn = (_e: unknown, p: string) => cb(p)
-      ipcRenderer.on('app:open-path', fn)
-      return () => ipcRenderer.removeListener('app:open-path', fn)
+      openPathListener = cb
+      for (const p of openPathQueue.splice(0)) cb(p)
+      return () => {
+        if (openPathListener === cb) openPathListener = null
+      }
+    },
+    onRevealPath: (cb: (p: string) => void) => {
+      revealPathListener = cb
+      for (const p of revealPathQueue.splice(0)) cb(p)
+      return () => {
+        if (revealPathListener === cb) revealPathListener = null
+      }
     },
     /** macOS Edit menu accelerator with no text field focused: run the app's file command */
     onEditCommand: (cb: (id: string) => void) => {
