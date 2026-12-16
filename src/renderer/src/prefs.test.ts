@@ -251,6 +251,47 @@ test('removable devices: shown by default, can be turned off', () => {
   assert.equal(mergePrefs({ sidebarDrives: 'no' as never }).sidebarDrives, true)
 })
 
+test('sidebar sections: default order survives, unknown/missing ids are repaired', () => {
+  const def = mergePrefs({})
+  assert.deepEqual(def.sidebarOrder, ['tabs', 'places', 'remote', 'cloud', 'bookmarks', 'recents'])
+  assert.deepEqual(def.sidebarHidden, [])
+  assert.deepEqual(
+    mergePrefs({ sidebarOrder: ['bookmarks', 'places'] }).sidebarOrder,
+    ['bookmarks', 'places', 'tabs', 'remote', 'cloud', 'recents']
+  )
+  assert.deepEqual(
+    mergePrefs({ sidebarOrder: ['cloud', 'cloud', 'nope' as never] }).sidebarOrder,
+    ['cloud', 'tabs', 'places', 'remote', 'bookmarks', 'recents']
+  )
+  assert.deepEqual(
+    mergePrefs({ sidebarOrder: 'bad' as never }).sidebarOrder,
+    ['tabs', 'places', 'remote', 'cloud', 'bookmarks', 'recents']
+  )
+  assert.deepEqual(mergePrefs({ sidebarHidden: ['remote', 'remote', 'x' as never] }).sidebarHidden, ['remote'])
+  assert.deepEqual(mergePrefs({ sidebarHidden: 'bad' as never }).sidebarHidden, [])
+})
+
+test('recent inline files: cleaned, deduped, count defaults to 8 and is clamped', () => {
+  assert.deepEqual(mergePrefs({}).recentInline, [])
+  assert.equal(mergePrefs({}).sidebarRecentCount, 8)
+  assert.equal(mergePrefs({ sidebarRecentCount: 0 }).sidebarRecentCount, 1)
+  assert.equal(mergePrefs({ sidebarRecentCount: 99 }).sidebarRecentCount, 30)
+  assert.equal(mergePrefs({ sidebarRecentCount: 'x' as never }).sidebarRecentCount, 8)
+  const recents = mergePrefs({
+    recentInline: [
+      { path: 'C:/docs/a.pdf', kind: 'pdf' },
+      { path: 'C:/docs/a.pdf', kind: 'pdf' },
+      { path: 'relative/b.png', kind: 'gallery' },
+      { path: 'C:/docs/b.txt', kind: 'bogus' },
+      { path: '/home/u/c.md', kind: 'text' }
+    ] as never
+  }).recentInline
+  assert.deepEqual(recents, [
+    { path: 'C:/docs/a.pdf', kind: 'pdf' },
+    { path: '/home/u/c.md', kind: 'text' }
+  ])
+})
+
 test('toolbar: visible by default, only an explicit false hides it', () => {
   assert.equal(mergePrefs({}).toolbarVisible, true)
   assert.equal(mergePrefs({ toolbarVisible: false }).toolbarVisible, false)

@@ -212,6 +212,18 @@ const EN: Record<string, string> = {
   'تغییر عرض سایدبار': 'Resize sidebar',
   'حافظه‌های جانبی در سایدبار': 'Removable devices in the sidebar',
   'بخش USB و دیسک‌های جداشدنی در سایدبار نمایش داده شود': 'Show the USB and removable-drive section in the sidebar',
+  'ترتیب و نمایش بخش‌های سایدبار': 'Sidebar section order and visibility',
+  'ترتیب بخش‌های سایدبار را با دکمه‌های بالا/پایین تغییر بده؛ با برداشتن تیک، آن بخش کلاً از سایدبار حذف می‌شود.':
+    'Reorder the sidebar sections with the up/down buttons; unticking one removes that section from the sidebar entirely.',
+  'تب‌های عمودی': 'Vertical tabs',
+  'فقط وقتی تب‌های عمودی روشن باشد و نمای تک‌پنلی باشد': 'Only when vertical tabs are on and the layout is single-pane',
+  'بازنشانی ترتیب و نمایش': 'Reset order and visibility',
+  'اخیرها': 'Recent',
+  'هنوز فایلی در حالت توکار باز نشده': 'No file opened inline yet',
+  'این فایل دیگر در پوشه‌اش نیست': 'That file is no longer in its folder',
+  'تعداد فایل‌های اخیر در سایدبار': 'Recent files shown in the sidebar',
+  'فقط وقتی نمایشگرهای توکار روشن باشند دیده می‌شود؛ پیش‌فرض ۸':
+    'Shown only when inline viewers are on; default 8',
   'حافظه‌های جانبی': 'Removable devices',
   'برای اتصال کلیک کنید': 'Click to mount',
   'اتصال': 'Mount',

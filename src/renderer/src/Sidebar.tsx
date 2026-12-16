@@ -1,5 +1,6 @@
 import { t } from './i18n.ts'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { DEFAULT_SIDEBAR_ORDER, type RecentFile, type SidebarSectionId } from './prefs'
 import { api, type DirRef, type CloudBinding, type CloudView, type Drive, type RemoteProfile, type SyncJob } from './api'
 import { bindingSubtitle, progressPercent } from './cloud-view'
 import { baseName, fa, fmtSize } from './format'
@@ -51,6 +52,10 @@ type Props = {
   onDoubleClickHead?(): void
   collapsed?: string[]
   onToggleSection?(id: string): void
+  /** top-to-bottom order of the configurable sections (advanced settings) */
+  sectionOrder?: SidebarSectionId[]
+  /** sections turned off entirely (advanced settings) */
+  hiddenSections?: SidebarSectionId[]
   onReorderMarks?(from: number, to: number, place: 'before' | 'after'): void
   /** saved sync jobs; undefined/empty hides the section entirely */
   syncJobs?: SyncJob[]
@@ -60,6 +65,9 @@ type Props = {
   onCloud?(binding: CloudBinding): void
   onManageClouds?(): void
   onCloudMenu?(binding: CloudBinding, x: number, y: number): void
+  /** files recently opened in an inline viewer/editor; undefined hides the section */
+  recents?: RecentFile[]
+  onOpenRecent?(recent: RecentFile): void
   /** vertical tab strip, rendered above Places when the tabs live in the sidebar */
   tabsSlot?: React.ReactNode
   /** number of open tabs, shown as the section badge */
@@ -100,6 +108,8 @@ export function Sidebar({
   onDoubleClickHead,
   collapsed,
   onToggleSection,
+  sectionOrder,
+  hiddenSections,
   onReorderMarks,
   syncJobs,
   onSyncJob,
@@ -107,6 +117,8 @@ export function Sidebar({
   onCloud,
   onManageClouds,
   onCloudMenu,
+  recents,
+  onOpenRecent,
   tabsSlot,
   tabsCount,
   onTabNew
@@ -329,16 +341,13 @@ export function Sidebar({
     })
   }
 
-  return (
-    <aside
-      ref={ref}
-      style={style}
-      className={'side' + (over ? ' drop' : '')}
-      onDragEnter={handleDragEnter}
-      onDragOver={acceptDrag}
-      onDragLeave={handleDragLeave}
-      onDrop={handleDrop}
-    >
+  /** Configurable sections as standalone nodes, drawn in the user's order. */
+  const sectionBlocks: Partial<Record<SidebarSectionId, React.ReactNode>> = {}
+  const order = sectionOrder ?? DEFAULT_SIDEBAR_ORDER
+  const hidden = new Set<string>(hiddenSections ?? [])
+
+  sectionBlocks.tabs = (
+    <>
       {tabsSlot && (
         <>
           <div className="side-section-head">
@@ -370,6 +379,11 @@ export function Sidebar({
           {!isCollapsed('tabs') && tabsSlot}
         </>
       )}
+    </>
+  )
+
+  sectionBlocks.places = (
+    <>
       <div
         className="side-head"
         onPointerDown={onPointerDownHead}
@@ -458,6 +472,11 @@ export function Sidebar({
           )
         })}
 
+    </>
+  )
+
+  sectionBlocks.remote = (
+    <>
       {remotes && (
         <div className="side-section-head">
           <button
@@ -521,6 +540,11 @@ export function Sidebar({
           )
         })}
 
+    </>
+  )
+
+  sectionBlocks.cloud = (
+    <>
       {clouds && (
         <div className="side-section-head">
           <button
@@ -610,6 +634,11 @@ export function Sidebar({
           )
         })}
 
+    </>
+  )
+
+  sectionBlocks.bookmarks = (
+    <>
       {(marks.length > 0 || over) && (
         <div className="side-section-head">
           <button
@@ -745,6 +774,80 @@ export function Sidebar({
           )
         })}
 
+    </>
+  )
+
+  sectionBlocks.recents = recents ? (
+    <>
+      <div className="side-section-head">
+        <button
+          type="button"
+          className="side-section-toggle"
+          onClick={() => toggleSection('recents')}
+          aria-expanded={!isCollapsed('recents')}
+        >
+          <span className="side-twisty">
+            {!isCollapsed('recents') ? <ChevronDownIcon size={11} /> : <ChevronLeftIcon size={11} />}
+          </span>
+          <span className="side-title">{t('اخیرها')}</span>
+          {recents.length > 0 && <span className="side-section-badge">{fa(recents.length)}</span>}
+        </button>
+      </div>
+      {!isCollapsed('recents') && recents.length === 0 && (
+        <div className="tree-row remote-empty-row">
+          <span className="twisty" />
+          <span className="dim">{t('هنوز فایلی در حالت توکار باز نشده')}</span>
+        </div>
+      )}
+      {!isCollapsed('recents') &&
+        recents.map((r) => {
+          const name = baseName(r.path)
+          const ext = name.includes('.') ? name.split('.').pop()!.toLowerCase() : ''
+          return (
+            <div key={r.path} className="tree-row side-recent">
+              <span className="twisty" />
+              <button
+                type="button"
+                className="tree-name"
+                dir="auto"
+                title={r.path}
+                onClick={() => onOpenRecent?.(r)}
+              >
+                <EntryIcon
+                  size={14}
+                  iconSet={iconSet}
+                  entry={{
+                    name,
+                    path: r.path,
+                    dir: false,
+                    size: 0,
+                    mtime: 0,
+                    ext
+                  }}
+                />
+                <span>{name}</span>
+              </button>
+            </div>
+          )
+        })}
+    </>
+  ) : null
+  return (
+    <aside
+      ref={ref}
+      style={style}
+      className={'side' + (over ? ' drop' : '')}
+      onDragEnter={handleDragEnter}
+      onDragOver={acceptDrag}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
+      {order
+        .filter((id) => !hidden.has(id))
+        .map((id) => {
+          const node = sectionBlocks[id]
+          return node ? <Fragment key={id}>{node}</Fragment> : null
+        })}
       {labels.length > 0 && (
         <div className="side-section-head">
           <button

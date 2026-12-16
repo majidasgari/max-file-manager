@@ -26,6 +26,28 @@ export const DEFAULT_TOOLBAR = [
 ]
 
 export type Lang = 'en' | 'fa'
+
+/** The sidebar sections the user may reorder or turn off entirely (advanced settings). */
+export type SidebarSectionId = 'tabs' | 'places' | 'remote' | 'cloud' | 'bookmarks' | 'recents'
+
+/** Persian stays the key; translated at render time so a language switch applies. */
+export const SIDEBAR_SECTIONS: { id: SidebarSectionId; label: string }[] = [
+  { id: 'tabs', label: 'تب‌های عمودی' },
+  { id: 'places', label: 'مکان‌ها' },
+  { id: 'remote', label: 'دور' },
+  { id: 'cloud', label: 'ابرها' },
+  { id: 'bookmarks', label: 'نشان‌شده‌ها' },
+  { id: 'recents', label: 'اخیرها' }
+]
+
+export const DEFAULT_SIDEBAR_ORDER: SidebarSectionId[] = SIDEBAR_SECTIONS.map((s) => s.id)
+
+/** The inline viewers a recent file can be reopened in (same ids as the pane's dock). */
+export type RecentKind = 'pdf' | 'office' | 'code' | 'epub' | 'text' | 'media' | 'music' | 'gallery'
+
+export type RecentFile = { path: string; kind: RecentKind }
+
+const RECENT_KINDS = new Set<string>(['pdf', 'office', 'code', 'epub', 'text', 'media', 'music', 'gallery'])
 export type View = 'list' | 'grid' | 'compact' | 'columns'
 export type Layout = 'dual' | 'single'
 export type DoubleClick = 'open' | 'gallery' | 'preview'
@@ -141,6 +163,14 @@ export type Prefs = {
   jobsDisplay: 'dialog' | 'strip'
   /** ids of sidebar sections currently collapsed ('places' | 'bookmarks' | 'labels' | 'drives') */
   sidebarCollapsed: string[]
+  /** order of the configurable sidebar sections (tabs, places, remote, cloud, bookmarks) */
+  sidebarOrder: SidebarSectionId[]
+  /** section ids turned off entirely so they never render in the sidebar */
+  sidebarHidden: SidebarSectionId[]
+  /** files opened recently in an inline viewer/editor, newest first */
+  recentInline: RecentFile[]
+  /** how many of `recentInline` the sidebar shows (1..30, default 8) */
+  sidebarRecentCount: number
   /** show the removable-devices section in the sidebar */
   sidebarDrives: boolean
   /** folders left expanded in the Places tree (absolute paths) */
@@ -300,6 +330,55 @@ export const DEFAULT_IGNORE_FILES = [
   'msdownld.tmp'
 ]
 
+const SIDEBAR_SECTION_IDS = new Set<string>(DEFAULT_SIDEBAR_ORDER)
+
+/** Known ids only, deduped; any section missing from a saved order is appended at its default place. */
+function normalSidebarOrder(raw: unknown): SidebarSectionId[] {
+  const out: SidebarSectionId[] = []
+  if (Array.isArray(raw)) {
+    for (const id of raw) {
+      if (typeof id === 'string' && SIDEBAR_SECTION_IDS.has(id) && !out.includes(id as SidebarSectionId)) {
+        out.push(id as SidebarSectionId)
+      }
+    }
+  }
+  for (const id of DEFAULT_SIDEBAR_ORDER) if (!out.includes(id)) out.push(id)
+  return out
+}
+
+function normalSidebarHidden(raw: unknown): SidebarSectionId[] {
+  if (!Array.isArray(raw)) return []
+  const out: SidebarSectionId[] = []
+  for (const id of raw) {
+    if (typeof id === 'string' && SIDEBAR_SECTION_IDS.has(id) && !out.includes(id as SidebarSectionId)) {
+      out.push(id as SidebarSectionId)
+    }
+  }
+  return out
+}
+
+/** Recent inline files: absolute paths only, known kinds, deduped, newest first, capped. */
+function cleanRecentInline(raw: unknown): RecentFile[] {
+  if (!Array.isArray(raw)) return []
+  const out: RecentFile[] = []
+  const seen = new Set<string>()
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const rec = item as { path?: unknown; kind?: unknown }
+    if (typeof rec.path !== 'string' || typeof rec.kind !== 'string') continue
+    const p = rec.path.trim()
+    if (!p || p.length > 4096) continue
+    if (!p.startsWith('/') && !/^[A-Za-z]:[\\/]/.test(p)) continue
+    if (!RECENT_KINDS.has(rec.kind)) continue
+    const key = p.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push({ path: p, kind: rec.kind as RecentKind })
+    if (out.length >= 50) break
+  }
+  return out
+}
+
 /** Expanded Places-tree nodes: absolute paths only, deduped, capped (a tree is not a state file). */
 const cleanTreeOpen = (raw: unknown): string[] => {
   if (!Array.isArray(raw)) return []
@@ -413,6 +492,10 @@ export const DEFAULTS: Prefs = {
   jobsCollapsed: false,
   jobsDisplay: 'dialog',
   sidebarCollapsed: [],
+  sidebarOrder: DEFAULT_SIDEBAR_ORDER,
+  sidebarHidden: [],
+  recentInline: [],
+  sidebarRecentCount: 8,
   sidebarDrives: true,
   sidebarTreeOpen: [],
   shortcuts: DEFAULT_SHORTCUTS,
@@ -810,6 +893,13 @@ export function mergePrefs(
       Array.isArray(p.sidebarCollapsed)
         ? p.sidebarCollapsed.filter((x): x is string => typeof x === 'string')
         : [],
+    sidebarOrder: normalSidebarOrder(p.sidebarOrder),
+    sidebarHidden: normalSidebarHidden(p.sidebarHidden),
+    recentInline: cleanRecentInline(p.recentInline),
+    sidebarRecentCount:
+      typeof p.sidebarRecentCount === 'number' && Number.isFinite(p.sidebarRecentCount)
+        ? Math.min(30, Math.max(1, Math.round(p.sidebarRecentCount)))
+        : 8,
     sidebarDrives: p.sidebarDrives !== false,
     sidebarTreeOpen: cleanTreeOpen(p.sidebarTreeOpen),
     shortcuts,

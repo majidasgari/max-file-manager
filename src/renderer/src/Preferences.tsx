@@ -5,7 +5,9 @@ import { api, type SearchProgress } from './api'
 import {
   COLUMNS,
   DEFAULT_IGNORE_FILES,
+  DEFAULT_SIDEBAR_ORDER,
   DEFAULT_TOOLBAR,
+  SIDEBAR_SECTIONS,
   cleanFontFamily,
   fontStack,
   mergePrefs,
@@ -1197,6 +1199,23 @@ export function Preferences({
                 check(prefs.sidebarDrives, 'sidebarDrives')
               )}
               {row(
+                t('تعداد فایل‌های اخیر در سایدبار'),
+                t('فقط وقتی نمایشگرهای توکار روشن باشند دیده می‌شود؛ پیش‌فرض ۸'),
+                <div className="inline-field">
+                  <input
+                    type="number"
+                    min={1}
+                    max={30}
+                    value={prefs.sidebarRecentCount}
+                    onChange={(e) => {
+                      const n = Number(e.target.value)
+                      if (!Number.isFinite(n)) return
+                      onChange({ sidebarRecentCount: Math.min(30, Math.max(1, Math.round(n))) })
+                    }}
+                  />
+                </div>
+              )}
+              {row(
                 t('نوار نشان‌ها'),
                 t('نشان‌های سایدبار به‌صورت یک نوار دکمه‌ای زیر نوار ابزار هم نمایش داده شوند'),
                 check(prefs.bookmarkBar, 'bookmarkBar')
@@ -2138,6 +2157,81 @@ export function Preferences({
 
           {page === 'advanced' && (
             <>
+              <div className="pref-group">{t('ترتیب و نمایش بخش‌های سایدبار')}</div>
+              <div className="hint">
+                {t('ترتیب بخش‌های سایدبار را با دکمه‌های بالا/پایین تغییر بده؛ با برداشتن تیک، آن بخش کلاً از سایدبار حذف می‌شود.')}
+              </div>
+              {prefs.sidebarOrder.map((id, idx) => {
+                const meta = SIDEBAR_SECTIONS.find((s) => s.id === id)
+                const label = meta ? t(meta.label) : id
+                const visible = !prefs.sidebarHidden.includes(id)
+                const move = (delta: number) => {
+                  const next = [...prefs.sidebarOrder]
+                  const to = idx + delta
+                  if (to < 0 || to >= next.length) return
+                  ;[next[idx], next[to]] = [next[to], next[idx]]
+                  onChange({ sidebarOrder: next })
+                }
+                return (
+                  <div className="pref-row" key={id}>
+                    <div className="pref-label">
+                      <span>{label}</span>
+                      {id === 'tabs' && (
+                        <span className="hint">{t('فقط وقتی تب‌های عمودی روشن باشد و نمای تک‌پنلی باشد')}</span>
+                      )}
+                    </div>
+                    <div className="pref-control">
+                      <label className="check">
+                        <input
+                          type="checkbox"
+                          checked={visible}
+                          onChange={(e) =>
+                            onChange({
+                              sidebarHidden: e.target.checked
+                                ? prefs.sidebarHidden.filter((x) => x !== id)
+                                : [...prefs.sidebarHidden, id]
+                            })
+                          }
+                        />
+                      </label>
+                      <button
+                        className="tb"
+                        title={t(t('بالا'))}
+                        disabled={idx === 0}
+                        onClick={() => move(-1)}
+                      >
+                        ▲
+                      </button>
+                      <button
+                        className="tb"
+                        title={t(t('پایین'))}
+                        disabled={idx === prefs.sidebarOrder.length - 1}
+                        onClick={() => move(1)}
+                      >
+                        ▼
+                      </button>
+                    </div>
+                  </div>
+                )
+              })}
+              <div className="pref-row">
+                <div className="pref-label">
+                  <span>{t('بازنشانی ترتیب و نمایش')}</span>
+                </div>
+                <div className="pref-control">
+                  <button
+                    className="btn ghost"
+                    onClick={() =>
+                      onChange({
+                        sidebarOrder: [...DEFAULT_SIDEBAR_ORDER],
+                        sidebarHidden: []
+                      })
+                    }
+                  >
+                    {t('پیش‌فرض')}
+                  </button>
+                </div>
+              </div>
               <div className="pref-row">
                 <div className="pref-label">{t('تنظیمات')}</div>
                 <div className="pref-value">

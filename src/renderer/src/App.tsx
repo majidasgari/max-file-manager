@@ -54,7 +54,8 @@ import {
   mergePrefs,
   migrateLegacy,
   type ColId,
-  type Prefs
+  type Prefs,
+  type RecentFile
 } from './prefs'
 import { PURE_ICON_SET } from './pure-icons'
 import { PURE_URL_BY_NAME } from './pure-set'
@@ -2251,6 +2252,32 @@ export default function App() {
     setEditorMax(false)
     setPreviewOn(false)
     setPreviewPath(null)
+    // the sidebar's «Recents» list: newest first, one entry per file, kept across restarts
+    if (prefs.inlineViewers && p) {
+      const rest = prefs.recentInline.filter((r) => r.path !== p)
+      updatePrefs({ recentInline: [{ path: p, kind }, ...rest].slice(0, 50) })
+    }
+  }
+
+  /** Sidebar «Recents»: reopen the file inline, inside the active pane at its own folder. */
+  const openRecentInline = async (rec: RecentFile) => {
+    const dir = dirOf(rec.path)
+    if (!dir) return
+    const pane = active
+    if (rec.kind === 'gallery') {
+      go(pane, dir)
+      const listing = await api.list(dir, hidden, false, undefined).catch(() => null)
+      const images = (listing?.entries ?? []).filter((e) => !e.dir && isImage(e.ext))
+      const found = images.find((x) => isSamePath(x.path, rec.path))
+      if (!found) {
+        setNote(t('این فایل دیگر در پوشه‌اش نیست'))
+        return
+      }
+      setDockDoc({ kind: 'gallery', path: found.path, pane, images })
+      return
+    }
+    go(pane, dir)
+    openDock(rec.kind, rec.path, pane)
   }
 
   /** The editor and the gallery are both full-window modes: entering one leaves the other. */
@@ -5836,6 +5863,10 @@ export default function App() {
               onUnmountDrive={handleUnmountDrive}
               drivesPageActive={drivesPageOpen}
               onOpenDrives={() => setDrivesPageOpen(true)}
+              sectionOrder={prefs.sidebarOrder}
+              hiddenSections={prefs.sidebarHidden}
+              recents={prefs.inlineViewers ? prefs.recentInline.slice(0, prefs.sidebarRecentCount) : undefined}
+              onOpenRecent={(r) => void openRecentInline(r)}
               collapsed={prefs.sidebarCollapsed}
               onToggleSection={handleToggleSidebarSection}
             />
@@ -6210,6 +6241,10 @@ export default function App() {
                 onOpenDrives={() => setDrivesPageOpen(true)}
                 onPointerDownHead={startFloatDrag}
                 onDoubleClickHead={() => setFloatPos({ x: 0, y: 0 })}
+                sectionOrder={prefs.sidebarOrder}
+                hiddenSections={prefs.sidebarHidden}
+                recents={prefs.inlineViewers ? prefs.recentInline.slice(0, prefs.sidebarRecentCount) : undefined}
+                onOpenRecent={(r) => void openRecentInline(r)}
                 collapsed={prefs.sidebarCollapsed}
                 onToggleSection={handleToggleSidebarSection}
               />
