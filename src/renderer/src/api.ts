@@ -228,6 +228,16 @@ export type Tags = {
   kind: 'id3' | 'exif' | 'both' | 'none'
 }
 
+export type HugeEvent = {
+  id: string
+  kind: 'index' | 'search'
+  scanned: number
+  size: number
+  lines?: number
+  done?: boolean
+}
+export type HugeMatch = { line: number; text: string }
+
 export type Entry = {
   name: string
   path: string
@@ -869,6 +879,17 @@ export type Api = {
     onState(cb: (v: CloudView) => void): () => void
   }
   readText(p: string): Promise<{ text: string; size: number } | { error: string }>
+  /** the large-file viewer: random-access lines, progress events and streaming search */
+  huge: {
+    open(path: string): Promise<{ id: string; name: string; size: number } | { error: string }>
+    lines(id: string, start: number, count: number): Promise<{ lines: string[] } | { error: string }>
+    search(a: { id: string; query: string; ignoreCase?: boolean }): Promise<
+      { matches: HugeMatch[]; truncated: boolean; cancelled: boolean } | { error: string }
+    >
+    cancel(id: string): Promise<boolean>
+    close(id: string): Promise<boolean>
+    onEvent(cb: (ev: HugeEvent) => void): () => void
+  }
   /** unsaved editor buffers, restored after a crash or a closed window */
   drafts: {
     get(path: string): Promise<{ text: string; at: number } | null>
@@ -1060,7 +1081,7 @@ export type Api = {
     version(): Promise<string>
     /** open the image viewer, text editor, music player, video, PDF or office window */
     openViewer(
-      kind: 'gallery' | 'editor' | 'music' | 'video' | 'pdf' | 'office' | 'code' | 'epub',
+      kind: 'gallery' | 'editor' | 'music' | 'video' | 'pdf' | 'office' | 'code' | 'epub' | 'huge',
       path: string
     ): Promise<{ ok: true } | { error: string }>
     /** KDE/Plasma only: make an image the desktop background, optionally with a `-f` fill mode */

@@ -43,11 +43,11 @@ export const SIDEBAR_SECTIONS: { id: SidebarSectionId; label: string }[] = [
 export const DEFAULT_SIDEBAR_ORDER: SidebarSectionId[] = SIDEBAR_SECTIONS.map((s) => s.id)
 
 /** The inline viewers a recent file can be reopened in (same ids as the pane's dock). */
-export type RecentKind = 'pdf' | 'office' | 'code' | 'epub' | 'text' | 'media' | 'music' | 'gallery'
+export type RecentKind = 'pdf' | 'office' | 'code' | 'epub' | 'text' | 'media' | 'music' | 'gallery' | 'huge'
 
 export type RecentFile = { path: string; kind: RecentKind }
 
-const RECENT_KINDS = new Set<string>(['pdf', 'office', 'code', 'epub', 'text', 'media', 'music', 'gallery'])
+const RECENT_KINDS = new Set<string>(['pdf', 'office', 'code', 'epub', 'text', 'media', 'music', 'gallery', 'huge'])
 export type View = 'list' | 'grid' | 'compact' | 'columns'
 export type Layout = 'dual' | 'single'
 export type DoubleClick = 'open' | 'gallery' | 'preview'

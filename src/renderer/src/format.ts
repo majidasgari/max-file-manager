@@ -310,7 +310,7 @@ const KIND: Record<string, Kind> = {
   mp3: 'audio', flac: 'audio', wav: 'audio', ogg: 'audio', m4a: 'audio', opus: 'audio',
   zip: 'archive', tar: 'archive', gz: 'archive', xz: 'archive', '7z': 'archive',
   rar: 'archive', bz2: 'archive', zst: 'archive',
-  txt: 'text', md: 'text', log: 'text', rtf: 'text',
+  txt: 'text', md: 'text', log: 'text', ttl: 'text', rtf: 'text',
   doc: 'doc', docx: 'doc', odt: 'doc', pdf: 'pdf',
   xls: 'sheet', xlsx: 'sheet', csv: 'sheet', ods: 'sheet',
   ppt: 'slides', pptx: 'slides', odp: 'slides',
@@ -438,10 +438,18 @@ export const extOfPath = (p: string): string => {
 }
 
 /** Files the built-in editor is the right default app for; no extension counts as text. */
-const EDITOR_EXT = new Set(['txt', 'text', 'log', 'md', 'markdown', 'mdx', 'rst'])
+const EDITOR_EXT = new Set(['txt', 'text', 'log', 'ttl', 'md', 'markdown', 'mdx', 'rst'])
 
 export const opensInEditor = (e: Pick<Entry, 'dir' | 'ext'>): boolean =>
   !e.dir && (e.ext === '' || EDITOR_EXT.has(e.ext.toLowerCase()))
+
+/** Text past the editor's 8 MB ceiling opens in the streaming large-file viewer instead. */
+export const HUGE_FILE_MIN = 8_000_000
+export const opensInHuge = (
+  e: Pick<Entry, 'dir' | 'name' | 'ext' | 'size'>,
+  remote: boolean
+): boolean =>
+  !e.dir && !remote && e.size >= HUGE_FILE_MIN && (opensInEditor(e) || opensInCode(e))
 
 /** Markdown, the one text type whose double-click edits even when the preference is «Run». */
 const MARKDOWN_EXT = new Set(['md', 'markdown', 'mdx'])

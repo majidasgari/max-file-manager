@@ -72,6 +72,7 @@ import {
   type FolderMeta
 } from './meta.ts'
 import { htmlToPdf, readTextFile, writeTextFile } from './editor.ts'
+import { HugeFile } from './huge-file.ts'
 import { importUserFont, listUserFonts, readUserFont, removeUserFont } from './fonts.ts'
 import { clearFontCatalog, loadSystemFont, setUserFontDir, systemFontFamilies } from './font-catalog.ts'
 import { stopWinETakeover, winETakeover } from './wine-hook.ts'
@@ -1071,10 +1072,10 @@ function windowIcon(): string | undefined {
  * only ever changes the window/title icon. A missing PNG falls back to the app icon.
  */
 function standaloneIcon(
-  kind: 'gallery' | 'editor' | 'music' | 'video' | 'pdf' | 'office' | 'code' | 'epub'
+  kind: 'gallery' | 'editor' | 'music' | 'video' | 'pdf' | 'office' | 'code' | 'epub' | 'huge'
 ): string | undefined {
-  // the office and code windows are document editors like the text editor, so they share that icon
-  return iconFile(`icon-${kind === 'office' || kind === 'code' ? 'editor' : kind}`) ?? windowIcon()
+  // the office, code and large-file windows are document views like the text editor, so they share that icon
+  return iconFile(`icon-${kind === 'office' || kind === 'code' || kind === 'huge' ? 'editor' : kind}`) ?? windowIcon()
 }
 
 const portalServer = new PortalServer({
@@ -1562,7 +1563,7 @@ let lastMusicState: unknown = null
 const durationCache = new Map<string, { mtime: number; dur: number }>()
 
 const STANDALONE_SIZE: Record<
-  'gallery' | 'editor' | 'music' | 'video' | 'pdf' | 'office' | 'code' | 'epub',
+  'gallery' | 'editor' | 'music' | 'video' | 'pdf' | 'office' | 'code' | 'epub' | 'huge',
   { w: number; h: number; minW: number; minH: number }
 > = {
   gallery: { w: 1100, h: 760, minW: 520, minH: 380 },
@@ -1572,11 +1573,12 @@ const STANDALONE_SIZE: Record<
   pdf: { w: 1220, h: 880, minW: 760, minH: 480 },
   office: { w: 1280, h: 900, minW: 760, minH: 520 },
   code: { w: 1180, h: 840, minW: 640, minH: 420 },
-  epub: { w: 1040, h: 780, minW: 640, minH: 440 }
+  epub: { w: 1040, h: 780, minW: 640, minH: 440 },
+  huge: { w: 1100, h: 760, minW: 520, minH: 380 }
 }
 
 function openStandalone(
-  kind: 'gallery' | 'editor' | 'music' | 'video' | 'pdf' | 'office' | 'code' | 'epub',
+  kind: 'gallery' | 'editor' | 'music' | 'video' | 'pdf' | 'office' | 'code' | 'epub' | 'huge',
   file: string
 ): { ok: true } | { error: string } {
   try {
@@ -1663,7 +1665,9 @@ function openStandalone(
                 ? { code: '1', path: file }
                 : kind === 'epub'
                   ? { epub: '1', path: file }
-                  : { [kind === 'gallery' ? 'gallery' : 'editor']: '1', path: file }
+                  : kind === 'huge'
+                    ? { huge: '1', path: file }
+                    : { [kind === 'gallery' ? 'gallery' : 'editor']: '1', path: file }
     const devUrl = process.env['ELECTRON_RENDERER_URL']
     if (devUrl) {
       const url = new URL(devUrl)
@@ -3176,6 +3180,11 @@ app.whenReady().then(async () => {
         }
         return openStandalone('epub', p)
       }
+      case 'open_huge': {
+        const p = String(args.path ?? '')
+        if (isRemotePath(p) || !path.isAbsolute(p)) throw new Error('bad_path')
+        return openStandalone('huge', p)
+      }
       case 'command':
       case 'goto':
       case 'select':
@@ -3476,6 +3485,69 @@ app.whenReady().then(async () => {
     return gitDiffHead(file)
   })
   ipcMain.handle('fs:readText', (_e, p: string) => readTextAny(p ?? ''))
+  // Large-file viewer: the file is never read whole; each window holds a session with a sparse
+  // line index, and search streams the file in chunks on the same open handle.
+  const hugeSessions = new Map<string, { file: HugeFile; ac: AbortController }>()
+  let hugeSeq = 0
+  const hugeSend = (sender: Electron.WebContents, msg: Record<string, unknown>): void => {
+    if (!sender.isDestroyed()) sender.send('huge:event', msg)
+  }
+  ipcMain.handle('huge:open', async (e, p: string) => {
+    if (typeof p !== 'string' || isRemotePath(p) || !path.isAbsolute(p)) return { error: 'bad_path' }
+    const opened = await HugeFile.open(p)
+    if ('error' in opened) return opened
+    while (hugeSessions.size >= 3) {
+      const first = hugeSessions.entries().next().value as
+        | [string, { file: HugeFile; ac: AbortController }]
+        | undefined
+      if (!first) break
+      hugeSessions.delete(first[0])
+      first[1].ac.abort()
+      void first[1].file.close()
+    }
+    const id = 'h' + ++hugeSeq
+    const ac = new AbortController()
+    hugeSessions.set(id, { file: opened, ac })
+    const sender = e.sender
+    void opened.startIndex((prog) => hugeSend(sender, { id, kind: 'index', ...prog }))
+    return { id, name: path.basename(p), size: opened.size }
+  })
+  ipcMain.handle('huge:lines', async (_e, a: { id?: string; start?: number; count?: number }) => {
+    const s = hugeSessions.get(String(a?.id ?? ''))
+    if (!s) return { error: 'closed' }
+    const start = Math.max(0, Math.floor(Number(a?.start ?? 0) || 0))
+    const count = Math.max(1, Math.min(2000, Math.floor(Number(a?.count ?? 0) || 0)))
+    return { lines: await s.file.lines(start, count) }
+  })
+  ipcMain.handle('huge:search', async (e, a: { id?: string; query?: string; ignoreCase?: boolean }) => {
+    const s = hugeSessions.get(String(a?.id ?? ''))
+    if (!s) return { error: 'closed' }
+    const query = typeof a?.query === 'string' ? a.query : ''
+    if (!query) return { matches: [], truncated: false, cancelled: false }
+    s.ac.abort()
+    const ac = new AbortController()
+    s.ac = ac
+    const sender = e.sender
+    const id = String(a?.id ?? '')
+    return await s.file.search(query, {
+      ignoreCase: a?.ignoreCase === true,
+      signal: ac.signal,
+      onProgress: (prog) => hugeSend(sender, { id, kind: 'search', ...prog })
+    })
+  })
+  ipcMain.handle('huge:cancel', (_e, id: string) => {
+    hugeSessions.get(String(id ?? ''))?.ac.abort()
+    return true
+  })
+  ipcMain.handle('huge:close', (_e, id: string) => {
+    const key = String(id ?? '')
+    const s = hugeSessions.get(key)
+    if (!s) return true
+    hugeSessions.delete(key)
+    s.ac.abort()
+    void s.file.close()
+    return true
+  })
   const editablePath = (p: string): boolean => isRemotePath(p) || path.isAbsolute(p)
   ipcMain.handle('drafts:get', (_e, p: string) =>
     editablePath(p ?? '') ? drafts.get(p) : null
@@ -3707,7 +3779,9 @@ app.whenReady().then(async () => {
                   ? 'code'
                   : a?.kind === 'epub'
                     ? 'epub'
-                    : 'gallery'
+                    : a?.kind === 'huge'
+                      ? 'huge'
+                      : 'gallery'
     // the music window is also a view of the playlist, so an empty path is legitimate there
     if (!isRemotePath(p) && !path.isAbsolute(p) && !(kind === 'music' && p === '')) {
       return { error: 'bad_path' }

@@ -39,11 +39,12 @@ const DockOffice = lazy(() =>
   import('./StandaloneOffice').then((m) => ({ default: m.StandaloneOffice }))
 )
 const DockCode = lazy(() => import('./StandaloneCode').then((m) => ({ default: m.StandaloneCode })))
+const DockHuge = lazy(() => import('./StandaloneHuge').then((m) => ({ default: m.StandaloneHuge })))
 const DockEpub = lazy(() => import('./StandaloneEpub').then((m) => ({ default: m.StandaloneEpub })))
 // the playlist/transport panel is the same component the side preview uses; one chunk, two homes
 const DockMusic = lazy(() => import('./MusicPlayer').then((m) => ({ default: m.MusicPlayer })))
 
-type DockKind = 'pdf' | 'office' | 'code' | 'epub' | 'text' | 'media' | 'music' | 'gallery'
+type DockKind = 'pdf' | 'office' | 'code' | 'epub' | 'text' | 'media' | 'music' | 'gallery' | 'huge'
 import { Preferences } from './Preferences'
 import {
   COLUMNS,
@@ -130,6 +131,7 @@ import {
   paneEntries,
   opensInCode,
   opensInEditor,
+  opensInHuge,
   isEpubName,
   orderEntries,
   parsePlaylist,
@@ -2373,7 +2375,10 @@ export default function App() {
     }
     if (isImage(e.ext)) openGallery(i, p)
     else if (isVideo(e.ext)) openPreview(p)
-    else openEditor(p)
+    else if (opensInHuge(e, isRemotePath(e.path))) {
+      if (prefs.inlineViewers) openDock('huge', p, i)
+      else void api.app.openViewer('huge', e.path)
+    } else openEditor(p)
   }
 
   /**
@@ -2387,6 +2392,7 @@ export default function App() {
     const target = paths[0]
     if (!target || target === editor) return
     const e = entryOf(i, target)
+    if (e && opensInHuge(e, isRemotePath(e.path))) return
     if (e && opensInEditor(e)) openEditor(target)
   }
 
@@ -2442,6 +2448,13 @@ export default function App() {
     // an archive member only exists inside the ZIP: unpack just this one and show the real file
     if (me?.archive) {
       void openArchiveMember(i, e)
+      return
+    }
+    // a text/log file past the editor's 8 MB ceiling opens in the streaming large-file viewer,
+    // in the pane itself when inline viewers are on
+    if (!prefs.defaultApps[e.ext || ''] && opensInHuge(e, isRemotePath(e.path))) {
+      if (prefs.inlineViewers) openDock('huge', e.path, i)
+      else void api.app.openViewer('huge', e.path)
       return
     }
     // the optional PDF editor: its own window, or the pane itself when viewers are inline
@@ -3646,6 +3659,12 @@ export default function App() {
       case 'codeEdit':
         if (path) void api.app.openViewer('code', path)
         break
+      case 'hugeView':
+        if (path && !isRemotePath(path)) {
+          if (prefs.inlineViewers) openDock('huge', path, active)
+          else void api.app.openViewer('huge', path)
+        }
+        break
       case 'epubRead':
         if (path) void api.app.openViewer('epub', path)
         break
@@ -4147,6 +4166,9 @@ export default function App() {
         : []),
       ...(prefs.codeEditor && entry && opensInCode(entry)
         ? [{ id: 'codeEdit', label: t('ویرایش کد…'), icon: <CodeIcon /> } as MenuItem]
+        : []),
+      ...(entry && !entry.dir && !me.archive && !isRemotePath(entry.path)
+        ? [{ id: 'hugeView', label: t('نمایشگر فایل بزرگ…'), icon: <DocIcon /> } as MenuItem]
         : []),
       ...(prefs.epubReader && entry && !entry.dir && isEpubName(entry.name)
         ? [{ id: 'epubRead', label: t('خواندن کتاب (EPUB)…'), icon: <DocIcon /> } as MenuItem]
@@ -5417,6 +5439,8 @@ export default function App() {
         <DockOffice path={dockDoc.path} docked onClose={() => setDockDoc(null)} />
       ) : dockDoc.kind === 'code' ? (
         <DockCode path={dockDoc.path} docked onClose={() => setDockDoc(null)} />
+      ) : dockDoc.kind === 'huge' ? (
+        <DockHuge path={dockDoc.path} docked onClose={() => setDockDoc(null)} />
       ) : dockDoc.kind === 'epub' ? (
         <DockEpub path={dockDoc.path} theme={theme} docked onClose={() => setDockDoc(null)} />
       ) : dockDoc.kind === 'music' ? (

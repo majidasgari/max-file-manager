@@ -7,6 +7,7 @@ import { StandaloneEditor, StandaloneGallery } from './Standalone'
 import { StandaloneMusic } from './StandaloneMusic'
 import { StandaloneVideo } from './StandaloneVideo'
 import { StandalonePdf } from './StandalonePdf'
+import { StandaloneHuge } from './StandaloneHuge'
 import { StandaloneOffice } from './StandaloneOffice'
 import './style.css'
 import { refreshUserFonts, registerBundledFonts } from './fonts'
@@ -35,9 +36,12 @@ const pdfWindow = params.get('pdf') === '1'
 const officeWindow = params.get('office') === '1'
 const codeWindow = params.get('code') === '1'
 const epubWindow = params.get('epub') === '1'
+const hugeWindow = params.get('huge') === '1'
 
 const screen = portal ? (
   <PortalPicker />
+) : hugeWindow ? (
+  <StandaloneHuge path={viewerPath} />
 ) : galleryWindow ? (
   <StandaloneGallery path={viewerPath} />
 ) : editorWindow ? (

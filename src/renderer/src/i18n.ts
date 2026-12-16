@@ -2004,7 +2004,17 @@ const EN: Record<string, string> = {
   'مدت نامشخص': 'unknown length',
   'حالت فشرده': 'Compact mode',
   'اجرا با دسترسی مدیر': 'Run as administrator',
-  'باز کردن پوشهٔ مقصد': 'Open target folder'
+  'باز کردن پوشهٔ مقصد': 'Open target folder',
+  'جست‌وجو در فایل…': 'Search in file…',
+  'حساس به حروف بزرگ و کوچک': 'Match case',
+  'برو به خط': 'Go to line',
+  'برو': 'Go',
+  'ایندکس {p}٪': 'Indexing {p}%',
+  'جست‌وجو {p}٪': 'Searching {p}%',
+  '{n} تطابق': '{n} matches',
+  'فقط {n} مورد اول نشان داده می‌شود': 'only the first {n} shown',
+  'نمایشگر فایل بزرگ…': 'Large file viewer…',
+  'باز کردن این فایل ممکن نشد': 'Could not open this file'
 }
 
 export function t(key: string, vars?: Record<string, string | number>): string {

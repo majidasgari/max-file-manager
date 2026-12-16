@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { setLang } from './i18n.ts'
 import test from 'node:test'
-import {clock, seekTarget, errText, childPathIn, defaultSubtitleTrack, thumbUrl, audioTargets, baseName, cleanMarkNames, codeLanguageOf, crumbs, dirOf, enabledOfficeKind, extOfPath, groupEntries, isAbsolutePath, isEpubName, isIgnoredName, isNavigablePath, isRemotePath, fa, fileUri, fmtDate, fmtSize, groupLabel, joinPath, kindOf, matchCustomCommand, mediaUrl, menuTargets, modeString, navIndex, officeKindOf, openAction, opensInCode, opensInEditor, orderEntries, parsePlaylist, isPlaylistName, archiveBrowseAllowed, archiveStemName, isZipName, normalizePath, permLevel, permMode, planRename, reorderItem, sidewaysMove, sortEntries, terminalDir, toJalali, typeLabel, downloadUrl, archiveChildren, paneEntries} from './format.ts'
+import {clock, seekTarget, errText, childPathIn, defaultSubtitleTrack, thumbUrl, audioTargets, baseName, cleanMarkNames, codeLanguageOf, crumbs, dirOf, enabledOfficeKind, extOfPath, groupEntries, isAbsolutePath, isEpubName, isIgnoredName, isNavigablePath, isRemotePath, fa, fileUri, fmtDate, fmtSize, groupLabel, joinPath, kindOf, kindOfExt, matchCustomCommand, mediaUrl, menuTargets, modeString, navIndex, officeKindOf, openAction, opensInCode, opensInEditor, opensInHuge, HUGE_FILE_MIN, orderEntries, parsePlaylist, isPlaylistName, archiveBrowseAllowed, archiveStemName, isZipName, normalizePath, permLevel, permMode, planRename, reorderItem, sidewaysMove, sortEntries, terminalDir, toJalali, typeLabel, downloadUrl, archiveChildren, paneEntries} from './format.ts'
 
 type Entry = {
   name: string
@@ -883,4 +883,20 @@ test('isEpubName: only the .epub suffix, case-insensitive', () => {
   assert.equal(isEpubName('Book.KEPUB.EPUB'), true)
   assert.equal(isEpubName('book.epub.bak'), false)
   assert.equal(isEpubName('epub'), false)
+})
+
+test('a huge local text/log file routes to the streaming viewer, but not a remote or small one', () => {
+  assert.equal(opensInHuge(e('big.log', false, HUGE_FILE_MIN, 0, 'log'), false), true)
+  assert.equal(opensInHuge(e('big.txt', false, HUGE_FILE_MIN, 0, 'txt'), false), true)
+  assert.equal(opensInHuge(e('big', false, HUGE_FILE_MIN, 0, ''), false), true)
+  assert.equal(opensInHuge(e('big.log', false, HUGE_FILE_MIN, 0, 'log'), true), false)
+  assert.equal(opensInHuge(e('small.log', false, HUGE_FILE_MIN - 1, 0, 'log'), false), false)
+  assert.equal(opensInHuge(e('big.bin', false, HUGE_FILE_MIN, 0, 'bin'), false), false)
+  assert.equal(opensInHuge(e('big.log', true, HUGE_FILE_MIN, 0, 'log'), false), false)
+})
+
+test('turtle (.ttl) files count as text like .log and .txt', () => {
+  assert.equal(opensInEditor(e('onto.ttl', false, 100, 0, 'ttl')), true)
+  assert.equal(kindOfExt('ttl'), 'text')
+  assert.equal(opensInHuge(e('big.ttl', false, HUGE_FILE_MIN, 0, 'ttl'), false), true)
 })

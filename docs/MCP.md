@@ -185,6 +185,7 @@ the UI uses (`name, path, dir, size, mtime, ext, mode, uid, gid, nlink, w, h`).
 | `open_editor` | `path?` | built-in editor (selection fallback) |
 | `open_code` | `path` | the optional Monaco code window for a programming file |
 | `open_epub` | `path` | the optional EPUB reader window (local `.epub` only) |
+| `open_huge` | `path` | the read-only streaming viewer for very large text/log files (local only; search and go to line) |
 | `open_gallery` | `path?`, `pane?` | image gallery |
 | `open_preview` | `on`, `path?` | side preview panel |
 | `properties_dialog` | `path?` | properties sheet |

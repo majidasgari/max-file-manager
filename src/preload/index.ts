@@ -255,6 +255,18 @@ contextBridge.exposeInMainWorld('api', {
   gitStatus: (dir: string) => ipcRenderer.invoke('git:status', dir),
   gitDiffHead: (file: string) => ipcRenderer.invoke('git:diffHead', file),
   readText: (p: string) => ipcRenderer.invoke('fs:readText', p),
+  huge: {
+    open: (p: string) => ipcRenderer.invoke('huge:open', p),
+    lines: (id: string, start: number, count: number) => ipcRenderer.invoke('huge:lines', { id, start, count }),
+    search: (a: { id: string; query: string; ignoreCase?: boolean }) => ipcRenderer.invoke('huge:search', a),
+    cancel: (id: string) => ipcRenderer.invoke('huge:cancel', id),
+    close: (id: string) => ipcRenderer.invoke('huge:close', id),
+    onEvent: (cb: (ev: { id: string; kind: 'index' | 'search'; scanned: number; size: number; lines?: number; done?: boolean }) => void) => {
+      const fn = (_e: unknown, ev: { id: string; kind: 'index' | 'search'; scanned: number; size: number; lines?: number; done?: boolean }) => cb(ev)
+      ipcRenderer.on('huge:event', fn)
+      return () => ipcRenderer.removeListener('huge:event', fn)
+    }
+  },
   drafts: {
     get: (p: string) => ipcRenderer.invoke('drafts:get', p),
     set: (path: string, text: string) => ipcRenderer.invoke('drafts:set', { path, text }),
@@ -417,8 +429,10 @@ contextBridge.exposeInMainWorld('api', {
     },
     launchPath: () => ipcRenderer.invoke('app:launchPath'),
     version: () => ipcRenderer.invoke('app:version'),
-    openViewer: (kind: 'gallery' | 'editor' | 'music' | 'video' | 'pdf' | 'office' | 'code' | 'epub', file: string) =>
-      ipcRenderer.invoke('app:openViewer', { kind, path: file }),
+    openViewer: (
+      kind: 'gallery' | 'editor' | 'music' | 'video' | 'pdf' | 'office' | 'code' | 'epub' | 'huge',
+      file: string
+    ) => ipcRenderer.invoke('app:openViewer', { kind, path: file }),
     setWallpaper: (p: string, fillMode?: string) =>
       ipcRenderer.invoke('app:setWallpaper', p, fillMode),
     quit: () => ipcRenderer.invoke('app:quit')
