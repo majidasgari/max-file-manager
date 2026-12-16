@@ -1,5 +1,5 @@
 import { t } from './i18n.ts'
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { GitView } from '../../shared/git.ts'
 import { api, type Entry, type Listing } from './api'
 import { dragOutPaths, holdDragOut, keepDragPaths, pathsOf, releaseDragOut } from './drag'
@@ -201,6 +201,11 @@ type Props = {
   onMetrics?(m: { cols: number; rows: number }): void
   /** bump `tick` to scroll this entry into view */
   reveal?: { path: string; tick: number } | null
+  /** an inline viewer/editor takes the list's place inside this pane, under its tabs */
+  inline?: ReactNode
+  /** the open inline file, appended to the breadcrumbs as its own last crumb */
+  inlineName?: string
+  inlineTitle?: string
   style?: React.CSSProperties
 }
 
@@ -802,28 +807,30 @@ export function Pane(props: Props) {
     props.onSearch({ query, content, regex })
   }
 
+  const tabStrip = showTabs && !props.tabsInSidebar && (
+    <TabStrip
+      pane={pane}
+      active={active}
+      iconSet={props.iconSet}
+      showTabIcons={props.showTabIcons}
+      tabIcons={props.tabIcons}
+      tabColors={props.tabColors}
+      middleClickClosesTab={props.middleClickClosesTab}
+      onTabNew={props.onTabNew}
+      onTabClose={props.onTabClose}
+      onTabPick={props.onTabPick}
+      onTabMenu={props.onTabMenu}
+      onTabMove={props.onTabMove}
+    />
+  )
+
   return (
     <section
-      className={'pane' + (active ? ' active' : '')}
+      className={'pane' + (props.inline ? ' pane-inline' : '') + (active ? ' active' : '')}
       style={props.style}
       onMouseDown={props.onActivate}
     >
-      {showTabs && !props.tabsInSidebar && (
-        <TabStrip
-          pane={pane}
-          active={active}
-          iconSet={props.iconSet}
-          showTabIcons={props.showTabIcons}
-          tabIcons={props.tabIcons}
-          tabColors={props.tabColors}
-          middleClickClosesTab={props.middleClickClosesTab}
-          onTabNew={props.onTabNew}
-          onTabClose={props.onTabClose}
-          onTabPick={props.onTabPick}
-          onTabMenu={props.onTabMenu}
-          onTabMove={props.onTabMove}
-        />
-      )}
+      {tabStrip}
 
       <div
         className="path"
@@ -908,6 +915,17 @@ export function Pane(props: Props) {
                     </button>
                   </span>
                 ))}
+              </span>
+            )}
+            {props.inlineName && (
+              <span className="crumb-wrap">
+                <span
+                  className="crumb file"
+                  dir="auto"
+                  title={props.inlineTitle ?? props.inlineName}
+                >
+                  {props.inlineName}
+                </span>
               </span>
             )}
           </div>
@@ -1001,6 +1019,10 @@ export function Pane(props: Props) {
         </button>
       </div>
 
+      {props.inline && <div className="pane-inline-body">{props.inline}</div>}
+
+      {!props.inline && (
+        <>
       {(filterOpen || pane.filter.length > 0) && (
         <div className="filter-float">
           <label className="filter">
@@ -1544,6 +1566,8 @@ export function Pane(props: Props) {
           </div>
         )}
       </div>
+        </>
+      )}
     </section>
   )
 }

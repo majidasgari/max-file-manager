@@ -1629,6 +1629,8 @@ export default function App() {
 
   const go = (i: number, dir: string) => {
     setDrivesPageOpen(false)
+    // a new folder leaves the inline viewer/editor behind and returns to the list
+    setDockDoc(null)
     // type-ahead belongs to the folder it was typed in: leaving must not carry filter or buffer along
     typedBuf.current = ''
     // going up to a parent leaves the folder we came from selected, so the cursor continues there
@@ -1677,6 +1679,7 @@ export default function App() {
 
   const jump = (i: number, delta: number) => {
     typedBuf.current = ''
+    setDockDoc(null)
     // history back to a parent: select the folder we just left, like Backspace does
     if (panes?.[i]) {
       const dest = panes[i].hist[panes[i].hi + delta]
@@ -2777,8 +2780,9 @@ export default function App() {
 
   const reopenStack = useRef<{ pane: number; path: string }[]>([])
 
-  const addTab = (i: number, dir: string, opts: { pinned?: boolean } = {}) =>
-    setPanes((p) => {
+  const addTab = (i: number, dir: string, opts: { pinned?: boolean } = {}) => {
+    setDockDoc(null)
+    return setPanes((p) => {
       if (!p) return p
       const s = p[i]
       const tabs = [...s.tabs]
@@ -2802,6 +2806,7 @@ export default function App() {
         preview: null
       })
     })
+  }
 
   /** Ctrl/Cmd+W, the close button of a tab and the command all end here: the last tab takes the
    *  window with it, which is what every desktop expects from the shortcut. */
@@ -2827,6 +2832,7 @@ export default function App() {
       return
     }
     if (s.tabs.length <= 1) return
+    if (dockDoc?.pane === i && s.ti === idx) setDockDoc(null)
     reopenStack.current.push({ pane: i, path: s.tabs[idx] })
     setPanes((p) => {
       if (!p) return p
@@ -4671,11 +4677,13 @@ export default function App() {
       }
     },
     reopenTab,
-    nextTab: () =>
+    nextTab: () => {
+      setDockDoc(null)
       setPanes(
         (p) =>
           p && patch(p, active, { ti: (p[active].ti + 1) % p[active].tabs.length, sel: [] })
-      ),
+      )
+    },
     addressBar: () => setAddrTicks((ticks) => ticks.map((n, j) => (j === active ? n + 1 : n))),
     toggleView: () => setView(cycleView(viewOf(active))),
     zoomIn: () => updatePrefs({ tileSize: Math.min(240, prefs.tileSize + 8) }),
@@ -5797,18 +5805,16 @@ export default function App() {
               }
             : undefined
 
-          const paneEl =
-            dockDoc?.pane === i ? (
-              <div key={i} className="pane pane-inline" style={paneFlexStyle}>
-                {dockContent}
-              </div>
-            ) : (
+          const paneEl = (
           <Pane
             key={i}
             index={i}
             pane={pane}
             active={i === active}
             cutPaths={clip?.cut ? clip.paths : undefined}
+            inline={dockDoc?.pane === i ? dockContent : undefined}
+            inlineName={dockDoc?.pane === i ? baseName(dockDoc.path) : undefined}
+            inlineTitle={dockDoc?.pane === i ? dockDoc.path : undefined}
             style={paneFlexStyle}
             sort={sortOf(i)}
             groupBy={(panes[i].fmt?.group ?? prefs.groupBy) as GroupKey}
@@ -5865,7 +5871,11 @@ export default function App() {
             onSortMenu={(x, y) => setSortMenu({ x, y })}
             onTabNew={() => addTab(i, tabOf(panes![i]))}
             onTabClose={(idx) => closeTab(i, idx)}
-            onTabPick={(idx) => setPanes((p) => p && patch(p, i, { ti: idx, sel: [] }))}
+            onTabPick={(idx) => {
+              // switching tabs leaves the inline viewer behind with its own tab
+              if (panes?.[i].ti !== idx) setDockDoc(null)
+              setPanes((p) => p && patch(p, i, { ti: idx, sel: [] }))
+            }}
             onTabMenu={(idx, x, y) => setMenu({ path: null, tab: idx, x, y })}
             onTabMove={(from, to) => moveTab(i, from, to)}
             middleClickClosesTab={prefs.middleClickClosesTab}

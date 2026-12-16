@@ -1091,6 +1091,14 @@ input {
   background: var(--panel-3);
   color: var(--text);
 }
+/* the open inline document's own crumb: a location, not a link */
+.crumb.file {
+  color: var(--text);
+  cursor: default;
+}
+.crumb.file:hover {
+  background: none;
+}
 /* everything after this point is inside the archive, not a real folder */
 .crumb-archive {
   display: inline-flex;
@@ -5184,7 +5192,14 @@ html[data-rounded='0'] .app {
   min-width: 0;
   min-height: 0;
 }
-.pane-inline > * {
+.pane-inline-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.pane-inline-body > * {
   flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
