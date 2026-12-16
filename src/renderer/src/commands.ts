@@ -59,6 +59,7 @@ export type CommandId =
   | 'prefs'
   | 'remote'
   | 'bookmarkBar'
+  | 'closeViewer'
 
 export type CommandGroup = 'transfer' | 'file' | 'view' | 'tab' | 'window'
 
@@ -119,7 +120,8 @@ export const COMMANDS: CommandDef[] = [
   { id: 'properties', label: 'ویژگی‌ها', key: 'Alt+Enter', group: 'file' },
   { id: 'prefs', label: 'تنظیمات', key: 'Ctrl+,', group: 'window' },
   { id: 'remote', label: 'اتصال‌های دور', key: '', group: 'window' },
-  { id: 'bookmarkBar', label: 'نوار نشان‌ها', key: 'Ctrl+Shift+B', group: 'view' }
+  { id: 'bookmarkBar', label: 'نوار نشان‌ها', key: 'Ctrl+Shift+B', group: 'view' },
+  { id: 'closeViewer', label: 'بستن', key: '', group: 'view' }
 ]
 
 export const GROUP_ORDER: CommandGroup[] = ['transfer', 'file', 'view', 'tab', 'window']

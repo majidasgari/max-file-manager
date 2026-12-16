@@ -1495,6 +1495,9 @@ export function Pane(props: Props) {
                               <EntryIcon entry={e} size={TILE.glyph} iconSet={props.iconSet} />
                             )}
                             {e.cloud && <CloudMark cloud={e.cloud} size={16} />}
+                            {pane.git?.states[e.name] && (
+                              <GitMark state={pane.git.states[e.name]} folder={e.dir} />
+                            )}
                             {labelColor(e.name) && (
                               <span
                                 className="lbl tile-lbl"
@@ -1512,9 +1515,6 @@ export function Pane(props: Props) {
                               dir="auto"
                               style={{ WebkitLineClamp: props.nameLines, fontSize: TILE.font }}
                             >{e.name}</span>
-                            {pane.git?.states[e.name] && (
-                              <GitMark state={pane.git.states[e.name]} folder={e.dir} />
-                            )}
                             {props.showSymlink && e.link && (
                               <span className="symmark tile-link" title={t('پیوند نمادین')}>
                                 <LinkIcon />

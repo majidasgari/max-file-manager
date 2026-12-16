@@ -4,7 +4,6 @@ import { PDFViewer, type ViewerConfig } from '@embedpdf/viewer-react'
 import { api } from './api'
 import { useStandalonePrefs } from './Standalone'
 import { WindowButtons } from './WindowButtons'
-import { ChevronRightIcon } from './Icons'
 import { baseName } from './format.ts'
 
 type ViewerApi = {
@@ -169,12 +168,6 @@ export function StandalonePdf({
         {unsaved && <span className="pill edit">{t('تغییرات ذخیره‌نشده')}</span>}
         {note && <span className="pill">{note}</span>}
         <span className="spacer" />
-        {docked && (
-          <button className="tb" title={t('بازگشت به فهرست')} onClick={close}>
-            {/* back: mirrored by CSS in LTR (dir-arrow) */}
-            <ChevronRightIcon />
-          </button>
-        )}
         {!docked && prefs?.titlebar === 'app' && (
           <WindowButtons
             theme={prefs.titlebarButtons}

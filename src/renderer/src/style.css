@@ -489,6 +489,14 @@ input {
   color: var(--text);
   background: var(--panel-3);
 }
+/* the one Close for inline viewers (toolbar or header): red so it reads as an exit */
+.tb-close {
+  color: var(--tb-red);
+}
+.tb-close:hover {
+  color: var(--tb-red);
+  background: color-mix(in srgb, var(--tb-red) 16%, transparent);
+}
 .tb-caret {
   width: 17px;
   min-width: 17px;
@@ -6194,6 +6202,17 @@ html[data-rounded='0'] .app {
   border-radius: 3px;
   color: var(--tb-grey);
   background: color-mix(in srgb, currentColor 15%, transparent);
+}
+/* on a tile the mark rides the thumb corner so it never covers the name */
+.thumb > .git-mark {
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-start: 2px;
+  z-index: 2;
+  background: color-mix(in srgb, currentColor 15%, var(--panel-2));
+}
+.thumb > .git-mark.dir {
+  background: none;
 }
 /* folder rules: conditions, a preview that is the plan, then apply */
 .rules-dialog {

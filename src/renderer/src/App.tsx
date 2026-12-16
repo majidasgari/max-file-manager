@@ -4653,6 +4653,16 @@ export default function App() {
     bookmark: () => toggleMark(active),
     newTab: () => addTab(active, tabOf(panes![active])),
     closeTab: () => closeTabOrWindow(),
+    closeViewer: () => {
+      if (dockDoc) setDockDoc(null)
+      else if (gallery) {
+        setGallery(null)
+        if (fullscreen) void toggleFullscreen()
+      } else if (editor) {
+        setEditor(null)
+        setEditorMax(false)
+      }
+    },
     reopenTab,
     nextTab: () =>
       setPanes(
@@ -5370,9 +5380,14 @@ export default function App() {
   const toolbarDisabled: CommandId[] = [...remoteOff, ...gridOff]
   // commands whose meaning is the other pane: pointless while only one pane is on screen
   const dualOnly: CommandId[] = ['copy', 'move', 'sync']
-  const barItems = (prefs.toolbar as CommandId[]).filter(
-    (id) => prefs.layout === 'dual' || !dualOnly.includes(id)
-  )
+  const toolbarOn = prefs.toolbarVisible && prefs.toolbar.length > 0
+  const viewerOpen = !!(dockDoc || gallery || editor)
+  const barItems = [
+    ...(toolbarOn && viewerOpen ? (['closeViewer'] as CommandId[]) : []),
+    ...(prefs.toolbar as CommandId[]).filter(
+      (id) => prefs.layout === 'dual' || !dualOnly.includes(id)
+    )
+  ]
   const barDisabledReason = (id: CommandId) =>
     id === 'zoomIn' || id === 'zoomOut' ? t('فقط در نمای شبکه') : undefined
   const runBarCommand = (id: CommandId, anchor?: { x: number; y: number }) => {
@@ -5427,6 +5442,11 @@ export default function App() {
             disabledReason={barDisabledReason}
             onRun={runBarCommand}
           />
+        )}
+        {!drivesPageOpen && viewerOpen && !toolbarOn && (
+          <button className="tb tb-close" title={t('بستن')} onClick={() => RUN.closeViewer()}>
+            <XIcon size={13} />
+          </button>
         )}
         <span className="spacer" />
         <button

@@ -79,6 +79,7 @@ export const CMD_ICON: Record<CommandId, JSX.Element> = {
   bookmark: <StarIcon />,
   newTab: <PlusIcon />,
   closeTab: <XIcon size={12} />,
+  closeViewer: <XIcon size={12} />,
   reopenTab: <ArchiveOpenIcon />,
   nextTab: <SplitIcon />,
   addressBar: <PinIcon />,

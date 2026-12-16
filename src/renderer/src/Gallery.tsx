@@ -20,6 +20,7 @@ import {
   PlusIcon,
   RestoreIcon,
   StarIcon,
+  XIcon
 } from './Icons'
 
 type Props = {
@@ -514,8 +515,8 @@ export function Gallery({
     <div className="gallery" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="gallery-head">
         {back && (
-          <button className="tb" title={t('بازگشت به فهرست')} onClick={onClose}>
-            <ChevronRightIcon />
+          <button className="tb tb-close" title={t('بستن')} onClick={onClose}>
+            <XIcon size={13} />
           </button>
         )}
         <span className="gallery-name" dir="auto">

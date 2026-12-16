@@ -4,7 +4,6 @@ import { api, type Tags } from './api'
 import { baseName, clock, fa } from './format'
 import {
   AudioIcon,
-  ChevronRightIcon,
   ForwardIcon,
   MaximizeIcon,
   PauseIcon,
@@ -71,11 +70,6 @@ export function MusicPlayer({
   return (
     <div className={'music' + (docked ? ' docked' : '')}>
       <div className="music-head">
-        {docked && (
-          <button className="tb" title={t('بازگشت به فهرست')} onClick={() => onClose?.()}>
-            <ChevronRightIcon />
-          </button>
-        )}
         <button className="tb" title={t('قطعهٔ قبلی')} onClick={() => stepMusic(-1)}>
           <RewindIcon />
         </button>

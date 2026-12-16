@@ -239,12 +239,6 @@ export function EpubReader({ path, titlebar, titlebarButtons, titlebarSide, dock
           onChange={(e) => void view.current?.goToFraction(Number(e.target.value))}
         />
         <span className="pill epub-percent">{fa(Math.round(fraction * 100))}٪</span>
-        {docked && (
-          <button className="tb" title={t('بازگشت به فهرست')} onClick={() => onClose?.()}>
-            {/* back: mirrored by CSS in LTR (dir-arrow) */}
-            <ChevronRightIcon />
-          </button>
-        )}
         {!docked && titlebar === 'app' && (
           <WindowButtons
             theme={titlebarButtons}

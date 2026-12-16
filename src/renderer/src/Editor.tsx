@@ -5,7 +5,7 @@ import { baseName, dirOf, fmtDate } from './format'
 import { highlightCode, langFor } from './highlight'
 import { renderMarkdown } from './md'
 import { dirOfText } from './direction'
-import { ChevronRightIcon, ConfirmIcon, DocIcon, RenameIcon, XIcon } from './Icons'
+import { ConfirmIcon, DocIcon, RenameIcon, XIcon } from './Icons'
 import { PdfPreview } from './PdfPreview'
 import { createVisualEditor, type VisualEditor } from './visual'
 
@@ -314,11 +314,6 @@ export function Editor({
     return (
       <div className="ed-shell docked ed-viewer">
         <header className="ed-head">
-          {docked && !hideClose && (
-            <button className="tb" title={t('بازگشت به فهرست')} onClick={onClose}>
-              <ChevronRightIcon />
-            </button>
-          )}
           <span className="ed-name" dir="auto" title={path}>
             {baseName(path)}
           </span>
@@ -380,11 +375,6 @@ export function Editor({
         </div>
       )}
       <header className="ed-head">
-        {docked && !hideClose && (
-          <button className="tb" title={t('بازگشت به فهرست')} onClick={onClose}>
-            <ChevronRightIcon />
-          </button>
-        )}
         <span className="ed-name" dir="auto" title={path}>
           {baseName(path)}
         </span>
@@ -457,7 +447,7 @@ export function Editor({
           </button>
         )}
         {!hideClose && !docked && (
-          <button className="tb" title={t(t('بستن (Esc)'))} onClick={onClose}>
+          <button className="tb tb-close" title={t(t('بستن (Esc)'))} onClick={onClose}>
             <XIcon size={12} />
           </button>
         )}

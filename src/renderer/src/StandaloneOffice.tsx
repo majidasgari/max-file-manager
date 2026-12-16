@@ -2,7 +2,6 @@ import { t } from './i18n.ts'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { useStandalonePrefs } from './Standalone'
 import { WindowButtons } from './WindowButtons'
-import { ChevronRightIcon } from './Icons'
 import { baseName, extOfPath, officeKindOf } from './format.ts'
 import type { OfficeEditorHandle } from './OfficeEditor'
 
@@ -70,12 +69,6 @@ export function StandaloneOffice({
         <button className="btn" onClick={() => void editor.current?.save()}>
           {t('ذخیره')}
         </button>
-        {docked && (
-          <button className="tb" title={t('بازگشت به فهرست')} onClick={() => onClose?.()}>
-            {/* back: mirrored by CSS in LTR (dir-arrow) */}
-            <ChevronRightIcon />
-          </button>
-        )}
         {!docked && prefs.titlebar === 'app' && (
           <WindowButtons
             theme={prefs.titlebarButtons}

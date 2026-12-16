@@ -33,6 +33,7 @@ export const CMD_COLOR: Record<CommandId, string> = {
   trash: 'var(--tb-red)',
   hardDelete: 'var(--tb-red)',
   closeTab: 'var(--tb-red)',
+  closeViewer: 'var(--tb-red)',
   // measure / inspect
   size: 'var(--tb-yellow)',
   indexSizes: 'var(--tb-yellow)',

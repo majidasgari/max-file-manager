@@ -178,11 +178,6 @@ export function PreviewPanel({
   return (
     <aside className={'preview' + (fill ? ' fill' : '') + (docked ? ' docked' : '')}>
       <div className="preview-head">
-        {docked && (
-          <button className="tb" title={t('بازگشت به فهرست')} onClick={onClose}>
-            <ChevronRightIcon />
-          </button>
-        )}
         {onNavImage && (
           <button className="tb" title={t(t('تصویر قبلی (←)'))} onClick={() => onNavImage(-1)}>
             <ChevronRightIcon />
@@ -227,7 +222,7 @@ export function PreviewPanel({
           </button>
         )}
         {!docked && (
-          <button className="tb" title={t(t('بستن پیش‌نمایش (F3)'))} onClick={onClose}>
+          <button className="tb tb-close" title={t(t('بستن پیش‌نمایش (F3)'))} onClick={onClose}>
             <XIcon size={12} />
           </button>
         )}
