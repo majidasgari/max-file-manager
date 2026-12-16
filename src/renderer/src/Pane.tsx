@@ -205,7 +205,6 @@ type Props = {
   inline?: ReactNode
   /** the open inline file, appended to the breadcrumbs as its own last crumb */
   inlineName?: string
-  inlineTitle?: string
   style?: React.CSSProperties
 }
 
@@ -832,24 +831,7 @@ export function Pane(props: Props) {
     >
       {tabStrip}
 
-      <div
-        className="path"
-        onClick={(ev) => {
-          if (ev.detail > 1) return
-          const el = ev.target as HTMLElement
-          // nav buttons, the breadcrumbs and the field keep their own click behaviour
-          if (el instanceof HTMLInputElement || el.closest('.crumb, .vchip, button')) return
-          startAddrEdit()
-        }}
-        onDoubleClick={(ev) => {
-          const el = ev.target as HTMLElement
-          // nav/action buttons and the field itself keep their own double-click behaviour
-          if (el instanceof HTMLInputElement || el.closest('button:not(.crumb)')) return
-          ev.preventDefault()
-          // the first click already navigated; edit the crumb under the pointer, not a stale path
-          startAddrEdit((el.closest('.crumb') as HTMLElement | null)?.dataset.path)
-        }}
-      >
+      <div className="path">
         <button className="tb" title={t(t('بازگشت (Alt+←)'))} onClick={props.onBack}>
           <ChevronRightIcon />
         </button>
@@ -875,9 +857,10 @@ export function Pane(props: Props) {
                     // the second click of a double-click opens the editor instead of navigating again
                     if (ev.detail > 1) return
                     // clicking the folder we are already in edits the path; a parent crumb navigates.
+                    // An inline document turns every folder crumb into a way back to that folder.
                     // Inside an archive the tab still points at the real folder while the pane shows
                     // the ZIP, so that click must leave the archive instead of editing the field.
-                    if (c.path === cur && !pane.archive) {
+                    if (!props.inline && c.path === cur && !pane.archive) {
                       startAddrEdit(c.path)
                       return
                     }
@@ -919,13 +902,15 @@ export function Pane(props: Props) {
             )}
             {props.inlineName && (
               <span className="crumb-wrap">
-                <span
+                <button
+                  type="button"
                   className="crumb file"
                   dir="auto"
-                  title={props.inlineTitle ?? props.inlineName}
+                  title={t('مسیر را بنویس و Enter بزن · Esc انصراف')}
+                  onClick={() => startAddrEdit(cur)}
                 >
                   {props.inlineName}
-                </span>
+                </button>
               </span>
             )}
           </div>

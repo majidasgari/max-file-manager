@@ -991,10 +991,7 @@ input {
   overflow: hidden;
   border-bottom: 1px solid var(--line-soft);
 }
-/* the empty part of the row is the address field's hit area, so the cursor says so */
-.path > .spacer {
-  cursor: text;
-}
+/* the empty part of the row is not a click target */
 /* the chevrons are drawn for RTL; an LTR interface mirrors them exactly */
 [dir='ltr'] .dir-arrow {
   transform: scaleX(-1);
@@ -1091,10 +1088,10 @@ input {
   background: var(--panel-3);
   color: var(--text);
 }
-/* the open inline document's own crumb: a location, not a link */
+/* the open inline document's own crumb: clicking it opens the address field, like Ctrl+L */
 .crumb.file {
   color: var(--text);
-  cursor: default;
+  cursor: text;
 }
 .crumb.file:hover {
   background: none;
@@ -5192,10 +5189,15 @@ html[data-rounded='0'] .app {
   min-width: 0;
   min-height: 0;
 }
+.pane-inline > .tabs,
+.pane-inline > .path {
+  flex: none;
+}
 .pane-inline-body {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
 }

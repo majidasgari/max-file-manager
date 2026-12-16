@@ -4958,8 +4958,14 @@ export default function App() {
         return
       }
       // a modal owns the keyboard: deleting behind the properties sheet would be invisible
-      // an inline viewer owns the pane: file shortcuts must not act on the list hidden behind it
+      // an inline viewer owns the pane: file shortcuts must not act on the list hidden behind it,
+      // but Ctrl+L still turns its breadcrumbs into the address field
       if (dockDoc) {
+        if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && ev.key.toLowerCase() === 'l') {
+          ev.preventDefault()
+          setAddrTicks((ticks) => ticks.map((n, j) => (j === active ? n + 1 : n)))
+          return
+        }
         if (ev.key === 'Escape' && !typing) {
           ev.preventDefault()
           setDockDoc(null)
@@ -5814,7 +5820,6 @@ export default function App() {
             cutPaths={clip?.cut ? clip.paths : undefined}
             inline={dockDoc?.pane === i ? dockContent : undefined}
             inlineName={dockDoc?.pane === i ? baseName(dockDoc.path) : undefined}
-            inlineTitle={dockDoc?.pane === i ? dockDoc.path : undefined}
             style={paneFlexStyle}
             sort={sortOf(i)}
             groupBy={(panes[i].fmt?.group ?? prefs.groupBy) as GroupKey}
