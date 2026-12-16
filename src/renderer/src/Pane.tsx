@@ -1,5 +1,5 @@
 import { t } from './i18n.ts'
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { GitView } from '../../shared/git.ts'
 import { api, type Entry, type Listing } from './api'
 import { dragOutPaths, holdDragOut, keepDragPaths, pathsOf, releaseDragOut } from './drag'
@@ -417,6 +417,15 @@ export function Pane(props: Props) {
     ro.observe(el)
     return () => ro.disconnect()
   }, [])
+
+  // The windowing follows `scrollTop`, but the rows element can move without a scroll event: it is
+  // remounted at offset 0 after an inline viewer/editor, and navigating to a shorter folder clamps
+  // its offset. When that happens the visible range is computed for an offset the element no longer
+  // has, so the pane paints empty until the next real scroll. Sync on every commit instead.
+  useLayoutEffect(() => {
+    const el = listRef.current
+    if (el && el.scrollTop !== scrollTop) setScrollTop(el.scrollTop)
+  })
 
   const source = paneEntries(pane)
   const pinSet = useMemo(() => new Set(pane.listing?.pins ?? []), [pane.listing?.pins])
