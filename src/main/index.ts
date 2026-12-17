@@ -106,6 +106,8 @@ import {
   WINDOWS_CONTROL_PANEL,
   startFileDrag,
   openSystemSettings,
+  monitorCommand,
+  openMonitor,
   systemSettingsCommand
 } from './desktop.ts'
 import { autoTerminal, listTerminals, openTerminal } from './terminals.ts'
@@ -4032,6 +4034,8 @@ app.whenReady().then(async () => {
     if (process.platform === 'win32') return true
     return systemSettingsCommand() !== null
   })
+  ipcMain.handle('desktop:openMonitor', () => openMonitor())
+  ipcMain.handle('desktop:hasMonitor', () => monitorCommand() !== null)
   ipcMain.handle('app:version', () => app.getVersion())
   ipcMain.handle('desktop:setDefaultFileManager', async () => {
     const res = await setDefaultFileManager(process.execPath, app.getAppPath(), app.isPackaged)

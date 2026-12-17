@@ -1,4 +1,6 @@
 import { spawn } from 'node:child_process'
+import { accessSync, constants } from 'node:fs'
+import { homedir } from 'node:os'
 import path from 'node:path'
 import { nativeImage, shell, type WebContents } from 'electron'
 import { selectCommand } from './reveal-core.ts'
@@ -95,6 +97,33 @@ export function openSystemSettings(): { ok: true } | { error: string } {
   }
   const cmd = systemSettingsCommand()
   if (!cmd) return { error: 'برنامهٔ تنظیمات سیستم پیدا نشد' }
+  try {
+    const child = spawn(cmd, [], { detached: true, stdio: 'ignore' })
+    child.on('error', () => {})
+    child.unref()
+    return { ok: true }
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e) }
+  }
+}
+
+/** The installed max-monitor binary, or null when it is not on this machine. */
+export function monitorCommand(): string | null {
+  if (hasBin('max-monitor')) return 'max-monitor'
+  // a desktop launch may not carry ~/.local/bin in PATH, where install.sh puts its launcher
+  const local = path.join(homedir(), '.local', 'bin', 'max-monitor')
+  try {
+    accessSync(local, constants.X_OK)
+    return local
+  } catch {
+    return null
+  }
+}
+
+/** The header's max-monitor link: starts the installed system monitor, detached. */
+export function openMonitor(): { ok: true } | { error: string } {
+  const cmd = monitorCommand()
+  if (!cmd) return { error: 'max-monitor نصب نیست' }
   try {
     const child = spawn(cmd, [], { detached: true, stdio: 'ignore' })
     child.on('error', () => {})

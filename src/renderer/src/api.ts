@@ -706,6 +706,9 @@ export type Api = {
   openSystemSettings(): Promise<{ ok: true } | { error: string }>
   /** whether this desktop actually has a settings app we can start */
   hasSystemSettings(): Promise<boolean>
+  /** the installed max-monitor system monitor, for its header button */
+  openMonitor(): Promise<{ ok: true } | { error: string }>
+  hasMonitor(): Promise<boolean>
   setDefaultFileManager(): Promise<{ ok: boolean; error?: string }>
   /** Windows only: give the folder classes their old default verb back */
   clearDefaultFileManager(): Promise<{ ok: boolean }>

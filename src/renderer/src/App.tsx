@@ -363,6 +363,7 @@ export default function App() {
   const [appVersion, setAppVersion] = useState('')
   /** KDE/macOS have a settings app of their own; Windows uses the Control Panel button instead */
   const [sysSettings, setSysSettings] = useState(false)
+  const [monitor, setMonitor] = useState(false)
   /** bookmark path → folder colour/icon, so the sidebar shows the folder's own glyph */
   const [markIcons, setMarkIcons] = useState<Record<string, { color?: string; icon?: string }>>({})
   /** folder path → own colour/icon for the tab strip */
@@ -823,6 +824,7 @@ export default function App() {
       void api.labelPalette().then(setPalette)
       void api.app.version().then(setAppVersion, () => undefined)
       void api.hasSystemSettings().then(setSysSettings, () => undefined)
+      void api.hasMonitor().then(setMonitor, () => undefined)
       const s: any = st ?? {}
       const p = mergePrefs(s.prefs ?? migrateLegacy(s))
       setPrefs(p)
@@ -5723,6 +5725,15 @@ export default function App() {
               </button>
             )
           ))}
+        {monitor && (
+          <button
+            className="tb"
+            title={t('مانیتور سیستم')}
+            onClick={() => void api.openMonitor()}
+          >
+            <MonitorIcon />
+          </button>
+        )}
         <button
           className={'tb' + (settingsOpen ? ' on' : '')}
           title={t(t('تنظیمات'))}

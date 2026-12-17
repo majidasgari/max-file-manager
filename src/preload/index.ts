@@ -120,6 +120,8 @@ contextBridge.exposeInMainWorld('api', {
   /** KDE/macOS: open the desktop's own settings app from the header */
   openSystemSettings: () => ipcRenderer.invoke('desktop:openSystemSettings'),
   hasSystemSettings: () => ipcRenderer.invoke('desktop:hasSystemSettings'),
+  openMonitor: () => ipcRenderer.invoke('desktop:openMonitor'),
+  hasMonitor: () => ipcRenderer.invoke('desktop:hasMonitor'),
   setDefaultFileManager: () => ipcRenderer.invoke('desktop:setDefaultFileManager'),
   clearDefaultFileManager: () => ipcRenderer.invoke('desktop:clearDefaultFileManager'),
   dragOut: (files: string[]) => ipcRenderer.send('app:dragOut', files),

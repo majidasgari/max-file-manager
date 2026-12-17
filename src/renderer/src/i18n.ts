@@ -329,6 +329,7 @@ const EN: Record<string, string> = {
   'کتابخانه‌ها و دارایی‌ها': 'Libraries & assets',
   'نسخه': 'Version',
   'تنظیمات سیستم': 'System Settings',
+  'مانیتور سیستم': 'System Monitor',
   'دکمهٔ تنظیمات سیستم در سربرگ': 'System settings button in the header',
   'Control Panel در ویندوز، System Settings در KDE و Settings مک': 'Control Panel on Windows, System Settings on KDE, Settings on macOS',
   'تک‌پنجره': 'Single pane',
